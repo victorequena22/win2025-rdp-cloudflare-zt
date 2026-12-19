@@ -148,8 +148,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         -Duration $serverConfig.SessionTimeoutSeconds `
         -Extend `
         -HttpOnly `
-        -Secure `
-        -SameSite Strict
+        -Secure
 
     # 3. Cabeceras de seguridad (CSP estricta sin CDNs externos)
     Add-PodeMiddleware -Name "SecurityHeaders" -ScriptBlock {
@@ -160,6 +159,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         if ($WebEvent.Path -like "/api/*") {
             Set-PodeHeader -Name "Cache-Control" -Value "no-store"
         }
+        Set-PanelSessionCookieSameSite -Headers $WebEvent.Response.Headers
         return $true
     }
 
@@ -288,6 +288,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
         $actor = $WebEvent.Session.Data.User
         Remove-PodeSession
+        Set-PanelSessionCookieSameSite -Headers $WebEvent.Response.Headers
         Lock-PodeObject -ScriptBlock {
             Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "logout"
         }

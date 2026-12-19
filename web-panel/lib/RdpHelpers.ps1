@@ -7,6 +7,37 @@
 
 Set-StrictMode -Version Latest
 
+function Set-PanelSessionCookieSameSite {
+    param([object]$Headers)
+
+    if ($Headers.PSObject.Methods.Name -contains "GetValues") {
+        $cookies = @($Headers.GetValues("Set-Cookie") | Where-Object { $null -ne $_ })
+    } else {
+        $cookies = @($Headers.Get("Set-Cookie") | Where-Object { $null -ne $_ })
+    }
+    if ($cookies.Count -eq 0) { return }
+
+    $updated = @()
+    $changed = $false
+    foreach ($cookie in $cookies) {
+        if ($cookie -match '^pode\.sid=') {
+            if ($cookie -match '(?i);\s*SameSite\s*=') {
+                $replacement = $cookie -replace '(?i)(;\s*SameSite\s*=\s*)[^;]+', '${1}Strict'
+            } else {
+                $replacement = "$cookie; SameSite=Strict"
+            }
+            if ($replacement -cne $cookie) { $changed = $true }
+            $cookie = $replacement
+        }
+        $updated += $cookie
+    }
+
+    if ($changed) {
+        $Headers.Remove("Set-Cookie")
+        foreach ($cookie in $updated) { $Headers.Add("Set-Cookie", $cookie) }
+    }
+}
+
 function ConvertTo-FixedTimeEqual {
     param(
         [byte[]]$A,

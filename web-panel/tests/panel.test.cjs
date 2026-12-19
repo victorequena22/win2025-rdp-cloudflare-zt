@@ -29,6 +29,14 @@ test("static entry point references only local scripts and styles", () => {
   }
 });
 
+test("startup configures Pode sessions without unsupported SameSite parameters", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "Start-Panel.ps1"), "utf8");
+  assert.doesNotMatch(script, /-SameSite\s+Strict/);
+  assert.match(script, /-HttpOnly\s*`?\s*\r?\n\s*-Secure/);
+  assert.match(script, /Remove-PodeSession\s*\r?\n\s*Set-PanelSessionCookieSameSite/);
+  assert.match(script, /Set-PanelSessionCookieSameSite -Headers \$WebEvent\.Response\.Headers/);
+});
+
 test("session and local-account dates preserve Windows output without guessing the locale", () => {
   assert.equal(panel.date("01/02/2026 22:10"), "01/02/2026 22:10");
   assert.equal(panel.date(null), "Sin registro");
