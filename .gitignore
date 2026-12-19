@@ -1,0 +1,30 @@
+# Secrets and local environment configs
+.env
+.env.*
+*.local.psd1
+*.local.json
+*.local.yml
+*.local.yaml
+*.secret
+*.key
+*.pem
+*.pfx
+*.cert
+credentials.*
+config.yml
+cert.pem
+
+# Logs and temporary outputs
+logs/
+*.log
+*.tmp
+*.bak
+
+# Windows / OS files
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editor / IDE
+.vscode/
+.idea/
