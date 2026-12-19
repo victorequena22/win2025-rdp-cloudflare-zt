@@ -6,6 +6,17 @@ const panel = require("../public/app.js");
 
 const publicPath = path.join(__dirname, "..", "public");
 
+test("panel defaults and installer configuration use 50 seats", () => {
+  const root = path.join(__dirname, "..");
+  const config = JSON.parse(fs.readFileSync(path.join(root, "config.example.json"), "utf8"));
+  const installer = fs.readFileSync(path.join(root, "Install-Panel.ps1"), "utf8");
+  const helpers = fs.readFileSync(path.join(root, "lib", "RdpHelpers.ps1"), "utf8");
+  assert.equal(config.LicenseSeatLimit, 50);
+  assert.match(installer, /\[int\]\$LicenseSeatLimit = 50/);
+  assert.match(installer, /if \(\$existing -and \$PSBoundParameters\.ContainsKey\("LicenseSeatLimit"\)\) \{\s*\$config\.LicenseSeatLimit = \$LicenseSeatLimit/);
+  assert.equal((helpers.match(/\[int\]\$LicenseSeatLimit = 50/g) || []).length, 2);
+});
+
 test("static entry point references only local scripts and styles", () => {
   const html = fs.readFileSync(path.join(publicPath, "index.html"), "utf8");
   for (const asset of ["styles.css", "app.js"]) {

@@ -56,6 +56,8 @@ El panel permite gestionar usuarios no administradores, ver sesiones y monitorea
 
 La instalación solicita una contraseña para el operador (por defecto `operador-panel`), instala **Pode** si falta y genera `web-panel/config.json` y un certificado TLS autofirmado. `-TrustCertificate` confía en ese certificado en el servidor local; si abres el panel desde otro equipo, importa `web-panel/certs/rdp-panel.cer` en las **Autoridades de certificación raíz de confianza** de ese equipo. No copies la clave privada. Para cambiar la contraseña sin perder la configuración, ejecuta `.\web-panel\Install-Panel.ps1 -ResetOperatorPassword`.
 
+El panel usa **50 cupos** por defecto. Si ya tienes una instalación con `25`, ejecuta `.\web-panel\Install-Panel.ps1 -LicenseSeatLimit 50` y reinicia el panel. Este límite controla la asignación de cuentas RDP en el panel; no instala licencias RDS CAL ni permite automáticamente 50 sesiones simultáneas.
+
 Al iniciar se abre `https://10.10.0.5:8443/` automáticamente. Usa `.\web-panel\Start-Panel.ps1 -NoBrowser` si no quieres abrirlo o si ejecutas el panel sin sesión gráfica. En otros equipos, conecta primero **Cloudflare One Client (WARP)** y comprueba que la ruta privada incluya `10.10.0.5/32`. El panel solo escucha en la IP configurada, no en todas las interfaces.
 
 La interfaz muestra el último acceso de la cuenta local y la hora de las sesiones abiertas o desconectadas; **no** es un historial completo de conexiones RDP cerradas. La auditoría de las acciones del panel se guarda en `web-panel/data/audit.jsonl`.

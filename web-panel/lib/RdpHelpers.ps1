@@ -294,7 +294,7 @@ function Invoke-UserSessionLogoff {
 function Get-ManagedUsersSnapshot {
     param(
         [string]$DataDirectory,
-        [int]$LicenseSeatLimit = 25
+        [int]$LicenseSeatLimit = 50
     )
     $adminSet = Get-AdminMemberSet
     $rdpSet = Get-RdpMemberSet
@@ -412,7 +412,7 @@ function Invoke-ExpiredBanCleanup {
 function Get-ServerResourcesSnapshot {
     param(
         [string]$DataDirectory,
-        [int]$LicenseSeatLimit = 25
+        [int]$LicenseSeatLimit = 50
     )
 
     # CPU total y conteo de núcleos (una sola consulta CIM)

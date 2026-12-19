@@ -1,7 +1,7 @@
 {
   "ListenAddress": "10.10.0.5",
   "Port": 8443,
-  "LicenseSeatLimit": 25,
+  "LicenseSeatLimit": 50,
   "SessionTimeoutSeconds": 1800,
   "CertificateThumbprint": "",
   "SessionSecret": "REPLACE_WITH_RANDOM_BASE64_SECRET",

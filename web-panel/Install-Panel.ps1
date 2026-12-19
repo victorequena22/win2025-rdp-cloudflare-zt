@@ -2,8 +2,8 @@
 .SYNOPSIS
     Instala Pode y prepara la configuración y el certificado del panel RDP.
 .DESCRIPTION
-    No sobrescribe una configuración existente. Use -ResetOperatorPassword para
-    cambiar la contraseña sin perder el resto de la configuración.
+    Conserva la configuración existente; use -LicenseSeatLimit para actualizar
+    explícitamente los cupos o -ResetOperatorPassword para cambiar la contraseña.
 #>
 
 #Requires -RunAsAdministrator
@@ -12,7 +12,7 @@ param(
     [string]$ConfigPath = (Join-Path -Path $PSScriptRoot -ChildPath "config.json"),
     [string]$ListenAddress = "10.10.0.5",
     [ValidateRange(1, 65535)][int]$Port = 8443,
-    [ValidateRange(1, 2147483647)][int]$LicenseSeatLimit = 25,
+    [ValidateRange(1, 2147483647)][int]$LicenseSeatLimit = 50,
     [ValidateRange(60, 86400)][int]$SessionTimeoutSeconds = 1800,
     [string]$OperatorUser = "operador-panel",
     [System.Security.SecureString]$Password,
@@ -102,6 +102,9 @@ if ($existing) {
 
 if ($PSBoundParameters.ContainsKey("OperatorUser") -and $existing -and $ResetOperatorPassword) {
     $config.OperatorUser = $OperatorUser
+}
+if ($existing -and $PSBoundParameters.ContainsKey("LicenseSeatLimit")) {
+    $config.LicenseSeatLimit = $LicenseSeatLimit
 }
 if ([string]::IsNullOrWhiteSpace([string]$config.OperatorUser)) { throw "OperatorUser no puede estar vacío." }
 if ($config.ListenAddress -in @("0.0.0.0", "*")) { throw "El panel no puede escuchar en todas las interfaces." }
