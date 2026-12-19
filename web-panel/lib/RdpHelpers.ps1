@@ -5,6 +5,8 @@
     y cuentas del sistema. Solo gestiona acceso al grupo RDP (SID S-1-5-32-555).
 #>
 
+using module Microsoft.PowerShell.LocalAccounts
+
 Set-StrictMode -Version Latest
 
 function Set-PanelSessionCookieSameSite {
@@ -157,7 +159,7 @@ function Get-RdpMemberSet {
 
 function Test-IsProtectedAccount {
     param(
-        [Microsoft.PowerShell.Commands.LocalAccounts.LocalUser]$LocalUser,
+        [Microsoft.PowerShell.Commands.LocalUser]$LocalUser,
         [hashtable]$AdminSet = $null
     )
     if ($null -eq $LocalUser) { return $true }
@@ -369,7 +371,7 @@ function Get-ManagedUsersSnapshot {
         elseif ($status -eq "banned") { $countBanned++ }
         else { $countRevoked++ }
 
-        $userSessions = if ($sessionByUser.ContainsKey($key)) { @($sessionByUser[$key]) } else { @() }
+        $userSessions = @(if ($sessionByUser.ContainsKey($key)) { $sessionByUser[$key] })
         $isOnline = $false
         foreach ($us in $userSessions) {
             if ($us.state -eq "active") { $isOnline = $true; break }
