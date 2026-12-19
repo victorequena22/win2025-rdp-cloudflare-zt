@@ -37,14 +37,19 @@ function Set-PanelFilePermissions {
     $acl = Get-Acl -Path $Path
     $acl.SetAccessRuleProtection($true, $false)
     @($acl.Access) | ForEach-Object { $acl.RemoveAccessRule($_) | Out-Null }
+    $inheritance = if (Test-Path -LiteralPath $Path -PathType Container) {
+        "ContainerInherit,ObjectInherit"
+    } else {
+        "None"
+    }
     $identity = [System.Security.Principal.SecurityIdentifier]::new("S-1-5-32-544")
     $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-        $identity, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
+        $identity, "FullControl", $inheritance, "None", "Allow"
     )
     $acl.AddAccessRule($rule)
     $identity = [System.Security.Principal.SecurityIdentifier]::new("S-1-5-18")
     $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-        $identity, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
+        $identity, "FullControl", $inheritance, "None", "Allow"
     )
     $acl.AddAccessRule($rule)
     Set-Acl -Path $Path -AclObject $acl
@@ -144,8 +149,12 @@ $dataDirectory = if ([System.IO.Path]::IsPathRooted([string]$config.DataDirector
 } else {
     [System.IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath $config.DataDirectory))
 }
-if (-not (Test-Path -LiteralPath $dataDirectory)) {
+$createdDataDirectory = -not (Test-Path -LiteralPath $dataDirectory)
+if ($createdDataDirectory) {
     New-Item -ItemType Directory -Path $dataDirectory -Force | Out-Null
+}
+$defaultDataDirectory = Join-Path -Path $PSScriptRoot -ChildPath "data"
+if ($createdDataDirectory -or ($dataDirectory -eq $defaultDataDirectory -and -not (Get-Acl -LiteralPath $dataDirectory).AreAccessRulesProtected)) {
     Set-PanelFilePermissions -Path $dataDirectory
 }
 

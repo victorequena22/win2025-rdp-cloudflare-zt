@@ -54,6 +54,8 @@ El panel permite gestionar usuarios no administradores, ver sesiones y monitorea
 .\web-panel\Start-Panel.ps1
 ```
 
+Si ya estás dentro de `web-panel` (el prompt termina en `winRDP\web-panel>`), ejecuta `.\Install-Panel.ps1 -TrustCertificate` y después `.\Start-Panel.ps1`. No repitas `.\web-panel\` desde esa carpeta.
+
 La instalación solicita una contraseña para el operador (por defecto `operador-panel`), instala **Pode** si falta y genera `web-panel/config.json` y un certificado TLS autofirmado. `-TrustCertificate` confía en ese certificado en el servidor local; si abres el panel desde otro equipo, importa `web-panel/certs/rdp-panel.cer` en las **Autoridades de certificación raíz de confianza** de ese equipo. No copies la clave privada. Para cambiar la contraseña sin perder la configuración, ejecuta `.\web-panel\Install-Panel.ps1 -ResetOperatorPassword`.
 
 El panel usa **50 cupos** por defecto. Si ya tienes una instalación con `25`, ejecuta `.\web-panel\Install-Panel.ps1 -LicenseSeatLimit 50` y reinicia el panel. Este límite controla la asignación de cuentas RDP en el panel; no instala licencias RDS CAL ni permite automáticamente 50 sesiones simultáneas.
