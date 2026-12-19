@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>RDP Panel | Administración del servidor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="login-view" class="login-layout" hidden>
+    <main class="login-card">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">R</span><span>RDP<span class="brand-accent">/</span>Panel</span></div>
+      <p class="eyebrow">ACCESO PRIVADO / CLOUDFLARE WARP</p>
+      <h1>Tu servidor,<br>bajo control.</h1>
+      <p class="muted">Administra el acceso RDP y supervisa el estado del servidor desde un solo lugar.</p>
+      <form id="login-form" class="stack">
+        <label for="username">Usuario del panel</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button primary" type="submit">Iniciar sesión <span aria-hidden="true">&rarr;</span></button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+      <p class="login-note">Solo para operadores autorizados. Las acciones se registran.</p>
+    </main>
+    <aside class="login-aside" aria-label="Información del panel">
+      <span class="eyebrow">WINDOWS SERVER / RDP</span>
+      <p>Acceso mínimo.<br>Visibilidad máxima.</p>
+      <span class="login-aside-note">Gestión local &middot; Conexión HTTPS &middot; Sin acceso de administrador para usuarios RDP</span>
+    </aside>
+  </div>
+
+  <div id="app-view" class="app-layout" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">R</span><span>RDP<span class="brand-accent">/</span>Panel</span></div>
+      <div class="sidebar-section"><span class="eyebrow">ADMINISTRACIÓN</span>
+        <nav aria-label="Navegación principal">
+          <button type="button" class="nav-button selected" data-view="users" aria-current="page"><span aria-hidden="true">01</span> Usuarios</button>
+          <button type="button" class="nav-button" data-view="sessions"><span aria-hidden="true">02</span> Sesiones</button>
+          <button type="button" class="nav-button" data-view="resources"><span aria-hidden="true">03</span> Monitoreo</button>
+        </nav>
+      </div>
+      <div class="sidebar-footer"><span class="connection-dot"></span><div><strong>Conexión privada</strong><small id="connection-address">Cloudflare WARP</small></div></div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div><span class="eyebrow">PANEL DE CONTROL</span><span class="topbar-separator">/</span><span id="breadcrumb">Usuarios</span></div>
+        <div class="operator"><span id="operator-name"></span><button id="logout" class="button quiet small" type="button">Cerrar sesión</button></div>
+      </header>
+      <main id="main-content" class="main-content">
+        <div id="notification" class="notice" role="status" aria-live="polite" hidden></div>
+        <section id="users-view" aria-labelledby="users-title">
+          <div class="page-heading"><div><p class="eyebrow">01 / ACCESO RDP</p><h1 id="users-title">Usuarios</h1><p class="muted">Crea cuentas, administra cupos y controla quién puede conectarse.</p></div><button id="create-user" class="button primary" type="button"><span aria-hidden="true">+</span> Nuevo usuario</button></div>
+          <div class="metrics" aria-label="Resumen de usuarios">
+            <article class="metric"><span>Cupos usados</span><strong id="seats-used">&mdash;</strong><small id="seats-limit">Límite configurado</small></article>
+            <article class="metric"><span>Cupos libres</span><strong id="seats-free">&mdash;</strong><small>Disponibles para asignar</small></article>
+            <article class="metric"><span>Baneados</span><strong id="banned-count">&mdash;</strong><small>Cuentas deshabilitadas</small></article>
+            <article class="metric"><span>Revocados</span><strong id="revoked-count">&mdash;</strong><small>Sin acceso RDP</small></article>
+          </div>
+          <article class="panel">
+            <div class="panel-heading"><div><h2>Cuentas gestionadas</h2><p>Las cuentas administradoras y protegidas no se muestran.</p></div><button class="button quiet small" type="button" data-refresh>Actualizar</button></div>
+            <div class="filters"><label class="sr-only" for="user-search">Buscar usuarios</label><input id="user-search" type="search" placeholder="Buscar por usuario o nombre…"><label class="sr-only" for="user-filter">Filtrar por estado</label><select id="user-filter"><option value="all">Todos los estados</option><option value="active">Activos</option><option value="banned">Baneados</option><option value="revoked">Revocados</option></select></div>
+            <div id="users-loading" class="empty" role="status">Cargando usuarios…</div>
+            <div id="users-error" class="empty error" role="alert" hidden></div>
+            <div id="users-empty" class="empty" hidden>No hay usuarios que coincidan con el filtro.</div>
+            <div id="users-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Usuario</th><th scope="col">Estado</th><th scope="col">Último acceso de la cuenta</th><th scope="col">Acciones</th></tr></thead><tbody id="users-table"></tbody></table></div>
+            <p class="panel-note">El último acceso corresponde a la cuenta local y no necesariamente a RDP.</p>
+          </article>
+        </section>
+
+        <section id="sessions-view" aria-labelledby="sessions-title" hidden>
+          <div class="page-heading"><div><p class="eyebrow">02 / SESIONES RDP</p><h1 id="sessions-title">Sesiones</h1><p class="muted">Consulta las sesiones abiertas o desconectadas y ciérralas si es necesario.</p></div><button class="button quiet" type="button" data-refresh>Actualizar</button></div>
+          <article class="panel"><div class="panel-heading"><div><h2>Sesiones del servidor</h2><p>Las sesiones de administradores no se muestran.</p></div></div>
+            <div id="sessions-loading" class="empty" role="status">Cargando sesiones…</div>
+            <div id="sessions-error" class="empty error" role="alert" hidden></div>
+            <div id="sessions-empty" class="empty" hidden>No hay sesiones abiertas o desconectadas.</div>
+            <div id="sessions-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Usuario</th><th scope="col">Estado</th><th scope="col">Hora de conexión</th><th scope="col">Inactividad</th><th scope="col">Acciones</th></tr></thead><tbody id="sessions-table"></tbody></table></div>
+            <p class="panel-note">Una sesión cerrada deja de aparecer aquí. Este listado no es un historial.</p>
+          </article>
+        </section>
+
+        <section id="resources-view" aria-labelledby="resources-title" hidden>
+          <div class="page-heading"><div><p class="eyebrow">03 / SALUD DEL SERVIDOR</p><h1 id="resources-title">Monitoreo</h1><p class="muted">Recursos del servidor y estado de los servicios principales.</p></div><button class="button quiet" type="button" data-refresh>Actualizar</button></div>
+          <div id="resources-loading" class="empty" role="status">Cargando recursos…</div><div id="resources-error" class="empty error" role="alert" hidden></div>
+          <div id="resources-content" hidden>
+            <div class="metrics resource-metrics">
+              <article class="metric"><span>CPU</span><strong id="cpu-value">&mdash;</strong><small id="cpu-detail">Uso del procesador</small><div class="meter"><span id="cpu-meter"></span></div></article>
+              <article class="metric"><span>Memoria RAM</span><strong id="memory-value">&mdash;</strong><small id="memory-detail">Uso de memoria</small><div class="meter"><span id="memory-meter"></span></div></article>
+              <article class="metric"><span>Sesiones activas</span><strong id="active-sessions">&mdash;</strong><small>Usuarios no administradores</small></article>
+              <article class="metric"><span>Desconectadas</span><strong id="disconnected-sessions">&mdash;</strong><small>Sesiones aún disponibles</small></article>
+            </div>
+            <div class="resource-grid">
+              <article class="panel"><div class="panel-heading"><div><h2>Discos locales</h2><p>Espacio usado y disponible.</p></div></div><div id="disks" class="resource-list"></div></article>
+              <article class="panel"><div class="panel-heading"><div><h2>Servicios</h2><p>Estado de RDP y del túnel.</p></div></div><div id="services" class="resource-list"></div></article>
+              <article class="panel"><div class="panel-heading"><div><h2>Procesos por memoria</h2><p>Los 10 procesos con mayor consumo.</p></div></div><div id="processes-empty" class="empty" hidden>No hay procesos disponibles.</div><div id="processes-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Proceso</th><th scope="col">PID</th><th scope="col">RAM</th><th scope="col">CPU</th></tr></thead><tbody id="processes"></tbody></table></div></article>
+              <article class="panel"><div class="panel-heading"><div><h2>Servidor</h2><p>Información de la consulta.</p></div></div><dl class="server-info"><div><dt>Equipo</dt><dd id="host">&mdash;</dd></div><div><dt>Tiempo encendido</dt><dd id="uptime">&mdash;</dd></div><div><dt>Última actualización</dt><dd id="updated">&mdash;</dd></div></dl></article>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="action-dialog" aria-labelledby="dialog-title">
+    <form id="action-form" class="dialog-content">
+      <div class="dialog-heading"><div><p class="eyebrow">GESTIÓN RDP</p><h2 id="dialog-title"></h2></div><button class="button icon-button" type="button" data-close aria-label="Cerrar">&times;</button></div>
+      <p id="dialog-message" class="muted"></p>
+      <div id="create-fields" class="stack" hidden>
+        <label for="new-username">Nombre de usuario</label><input id="new-username" name="userName" maxlength="20" pattern="[a-zA-Z0-9._\x2D]{1,20}" autocomplete="off" required>
+        <label for="new-fullname">Nombre completo (opcional)</label><input id="new-fullname" name="fullName" maxlength="64" autocomplete="off">
+        <label for="new-password">Contraseña</label><input id="new-password" name="password" type="password" minlength="8" autocomplete="new-password" required><small class="muted">Mínimo 8 caracteres; debe cumplir la política de Windows.</small>
+        <label for="new-description">Descripción (opcional)</label><input id="new-description" name="description" maxlength="120" autocomplete="off">
+      </div>
+      <div id="ban-fields" class="stack" hidden>
+        <label for="ban-reason">Motivo (opcional)</label><input id="ban-reason" name="reason" maxlength="200">
+        <label for="ban-duration">Duración en minutos (opcional)</label><input id="ban-duration" name="durationMinutes" type="number" min="1" max="2147483647" step="1" placeholder="Vacío = indefinido">
+      </div>
+      <p id="dialog-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button quiet" type="button" data-close>Cancelar</button><button id="dialog-submit" class="button primary" type="submit"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

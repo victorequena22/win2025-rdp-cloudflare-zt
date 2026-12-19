@@ -13,6 +13,9 @@
 credentials.*
 config.yml
 cert.pem
+web-panel/config.json
+web-panel/data/
+web-panel/certs/
 
 # Logs and temporary outputs
 logs/

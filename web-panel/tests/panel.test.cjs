@@ -1,0 +1,61 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const panel = require("../public/app.js");
+
+const publicPath = path.join(__dirname, "..", "public");
+
+test("static entry point references only local scripts and styles", () => {
+  const html = fs.readFileSync(path.join(publicPath, "index.html"), "utf8");
+  for (const asset of ["styles.css", "app.js"]) {
+    assert.ok(html.includes(`"/${asset}"`));
+    assert.ok(fs.existsSync(path.join(publicPath, asset)));
+  }
+  assert.doesNotMatch(html, /https?:\/\//);
+  for (const id of ["login-view", "app-view", "users-view", "sessions-view", "resources-view", "action-dialog"]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+});
+
+test("session and local-account dates preserve Windows output without guessing the locale", () => {
+  assert.equal(panel.date("01/02/2026 22:10"), "01/02/2026 22:10");
+  assert.equal(panel.date(null), "Sin registro");
+  assert.equal(panel.date("not a date"), "not a date");
+  assert.notEqual(panel.date("2026-12-19T17:00:00.000Z"), "2026-12-19T17:00:00.000Z");
+});
+
+test("empty API collections and numeric values do not render fake data", () => {
+  assert.deepEqual(panel.list(null), []);
+  assert.deepEqual(panel.list({}), []);
+  assert.deepEqual(panel.list([1]), [1]);
+  assert.equal(panel.number(0), 0);
+  assert.equal(panel.number(null), "—");
+  assert.equal(panel.percent(0), "0%");
+  assert.equal(panel.percent(undefined), "—");
+});
+
+test("API sends cookies and CSRF for writes and never for GET", async (t) => {
+  t.mock.method(global, "fetch", async (url, options) => {
+    assert.equal(url, "/api/users/ban");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.headers["X-CSRF-Token"], "token");
+    assert.deepEqual(JSON.parse(options.body), { userName: "ana", durationMinutes: 30 });
+    return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+  });
+  assert.deepEqual(await panel.request("/api/users/ban", { method: "POST", body: { userName: "ana", durationMinutes: 30 }, csrf: "token" }), { ok: true });
+  global.fetch.mock.mockImplementation(async (url, options) => {
+    assert.equal(options.headers["X-CSRF-Token"], undefined);
+    return new Response("{}", { headers: { "Content-Type": "application/json" } });
+  });
+  await panel.request("/api/users");
+});
+
+test("API surfaces failures and expired authentication", async (t) => {
+  t.mock.method(global, "fetch", async () => new Response(JSON.stringify({ error: "Sesión expirada" }), {
+    status: 401, headers: { "Content-Type": "application/json" }
+  }));
+  await assert.rejects(panel.request("/api/users"), (error) => error.status === 401 && error.message === "Sesión expirada");
+  global.fetch.mock.mockImplementation(async () => { throw new Error("offline"); });
+  await assert.rejects(panel.request("/api/users"), /No se pudo conectar/);
+});

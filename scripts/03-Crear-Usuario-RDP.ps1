@@ -28,7 +28,7 @@
     Nombre completo del usuario (opcional; por defecto usa -UserName).
 
 .PARAMETER Description
-    Descripción de la cuenta local.
+    Descripción de la cuenta local (máximo 48 caracteres, límite de Windows).
 
 .PARAMETER AsAdmin
     Si se especifica, añade también el usuario al grupo Administrators / Administradores.
@@ -45,6 +45,9 @@
 
 .EXAMPLE
     .\03-Crear-Usuario-RDP.ps1 -UserName "soporte-admin" -AsAdmin -FullName "Soporte TI"
+
+.EXAMPLE
+    .\03-Crear-Usuario-RDP.ps1 -UserName "operador-rdp" -Description "Usuario RDP"
 
 .EXAMPLE
     .\03-Crear-Usuario-RDP.ps1 -UserName "operador-rdp" -WhatIf
@@ -65,7 +68,8 @@ param(
 
     [string]$FullName = "",
 
-    [string]$Description = "Usuario para acceso RDP vía Cloudflare Zero Trust",
+    [ValidateLength(0, 48)]
+    [string]$Description = "Usuario RDP vía Cloudflare Zero Trust",
 
     [switch]$AsAdmin,
 

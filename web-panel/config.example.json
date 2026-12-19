@@ -1,0 +1,13 @@
+{
+  "ListenAddress": "10.10.0.5",
+  "Port": 8443,
+  "LicenseSeatLimit": 25,
+  "SessionTimeoutSeconds": 1800,
+  "CertificateThumbprint": "",
+  "SessionSecret": "REPLACE_WITH_RANDOM_BASE64_SECRET",
+  "OperatorUser": "operador-panel",
+  "PasswordSalt": "REPLACE_WITH_BASE64_SALT",
+  "PasswordHash": "REPLACE_WITH_PBKDF2_SHA256_BASE64_HASH",
+  "PasswordIterations": 100000,
+  "DataDirectory": "./data"
+}

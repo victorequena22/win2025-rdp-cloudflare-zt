@@ -162,6 +162,22 @@ function Set-RegistryDWordIfChanged {
     return $false
 }
 
+function Test-RdpLoopbackConnection {
+    param(
+        [string]$LoopbackIP,
+        [int]$Port
+    )
+
+    $result = Test-NetConnection -ComputerName $LoopbackIP -Port $Port -WarningAction SilentlyContinue -ErrorAction Continue
+    if ($null -ne $result -and $result.TcpTestSucceeded) {
+        Write-Host "  Conexión TCP local a ${LoopbackIP}:${Port} correcta." -ForegroundColor Green
+        return $true
+    }
+
+    Write-Warning "No se pudo conectar a ${LoopbackIP}:${Port} desde este servidor. Revisa la IP del adaptador Loopback, la regla '$loopbackRuleName' y el firewall de Windows. Si cloudflared corre en otro host, prueba también desde ese host y revisa -AllowedConnectorIPs."
+    return $false
+}
+
 #endregion
 
 #region 1. Comprobar posibles sobrescrituras por GPO
@@ -352,7 +368,7 @@ if (-not [string]::IsNullOrWhiteSpace($CreateAdminUser)) {
                 -Name $CreateAdminUser `
                 -Password $securePwd `
                 -FullName $CreateAdminUser `
-                -Description "Usuario administrador para acceso RDP vía Cloudflare Zero Trust" `
+                -Description "Usuario administrador RDP" `
                 -PasswordNeverExpires:$PasswordNeverExpires `
                 -ErrorAction Stop | Out-Null
 
@@ -421,11 +437,19 @@ if (-not $WhatIfPreference) {
         Write-Warning "No se detectó escucha activa en TCP/$Port. Revisa el estado del servicio TermService."
     }
 
+    if (-not [string]::IsNullOrWhiteSpace($LoopbackIP)) {
+        $null = Test-RdpLoopbackConnection -LoopbackIP $LoopbackIP -Port $Port
+    }
+
     $cfService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
     if ($cfService) {
-        Write-Host "  cloudflared: $($cfService.Status) (StartupType: $($cfService.StartType))" -ForegroundColor Cyan
+        if ($cfService.Status -eq "Running") {
+            Write-Host "  cloudflared: $($cfService.Status) (StartupType: $($cfService.StartType))" -ForegroundColor Cyan
+        } else {
+            Write-Warning "El servicio 'cloudflared' no está en ejecución (estado: $($cfService.Status))."
+        }
     } else {
-        Write-Warning "No se detectó el servicio 'cloudflared' instalado localmente."
+        Write-Warning "No se detectó el servicio 'cloudflared' instalado localmente. Si el conector está en otro host, verifica allí el servicio y el acceso a ${LoopbackIP}:${Port}."
     }
 }
 

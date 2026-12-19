@@ -26,6 +26,13 @@ Ejecutar en **PowerShell como Administrador** (todos soportan `-WhatIf` para sim
 .\scripts\03-Crear-Usuario-RDP.ps1 -UserName "soporte-admin" -AsAdmin
 ```
 
+Para personalizar la descripción de la cuenta, usa `-Description "Usuario RDP"`.
+`New-LocalUser` admite como máximo **48 caracteres**; el script valida ese límite
+antes de crear la cuenta. Si aparece el error `ParameterArgumentValidationError`
+en `-Description`, comprueba la versión del script que estás ejecutando y que la
+descripción no supere 48 caracteres. La ruta mostrada en el error indica el archivo
+que se ejecutó; si estás en `scripts`, usa `.\03-Crear-Usuario-RDP.ps1`.
+
 ## Configuración en Cloudflare Zero Trust / Cloudflare One
 
 - **Túnel (`cloudflared` instalado en el propio Windows Server):**
@@ -38,6 +45,21 @@ Ejecutar en **PowerShell como Administrador** (todos soportan `-WhatIf` para sim
   - `SecurityLayer = 1` (*Negotiate*) o `2` (*SSL*), requerido para Browser-Based RDP (`IronRDP`) y clientes nativos.
   - NLA habilitado (`UserAuthentication = 1`).
 
+## Panel web RDP
+
+El panel permite gestionar usuarios no administradores, ver sesiones y monitorear el servidor. Ejecuta la instalación una vez desde la raíz del repositorio en **PowerShell como Administrador**:
+
+```powershell
+.\web-panel\Install-Panel.ps1 -TrustCertificate
+.\web-panel\Start-Panel.ps1
+```
+
+La instalación solicita una contraseña para el operador (por defecto `operador-panel`), instala **Pode** si falta y genera `web-panel/config.json` y un certificado TLS autofirmado. `-TrustCertificate` confía en ese certificado en el servidor local; si abres el panel desde otro equipo, importa `web-panel/certs/rdp-panel.cer` en las **Autoridades de certificación raíz de confianza** de ese equipo. No copies la clave privada. Para cambiar la contraseña sin perder la configuración, ejecuta `.\web-panel\Install-Panel.ps1 -ResetOperatorPassword`.
+
+Al iniciar se abre `https://10.10.0.5:8443/` automáticamente. Usa `.\web-panel\Start-Panel.ps1 -NoBrowser` si no quieres abrirlo o si ejecutas el panel sin sesión gráfica. En otros equipos, conecta primero **Cloudflare One Client (WARP)** y comprueba que la ruta privada incluya `10.10.0.5/32`. El panel solo escucha en la IP configurada, no en todas las interfaces.
+
+La interfaz muestra el último acceso de la cuenta local y la hora de las sesiones abiertas o desconectadas; **no** es un historial completo de conexiones RDP cerradas. La auditoría de las acciones del panel se guarda en `web-panel/data/audit.jsonl`.
+
 ## Estructura del repositorio
 
 ```text
@@ -46,6 +68,12 @@ win2025-rdp-cloudflare-zt/
 │   ├── 01-Configurar-Loopback-Cloudflare.ps1
 │   ├── 02-Configurar-RDP-Cloudflare.ps1
 │   └── 03-Crear-Usuario-RDP.ps1
+├── web-panel/
+│   ├── Install-Panel.ps1
+│   ├── Start-Panel.ps1
+│   ├── config.example.json
+│   ├── lib/RdpHelpers.ps1
+│   └── public/ (index.html, styles.css, app.js)
 ├── .gitignore
 ├── LICENSE
 └── README.md
