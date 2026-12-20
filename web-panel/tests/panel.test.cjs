@@ -24,9 +24,25 @@ test("static entry point references only local scripts and styles", () => {
     assert.ok(fs.existsSync(path.join(publicPath, asset)));
   }
   assert.doesNotMatch(html, /https?:\/\//);
-  for (const id of ["login-view", "app-view", "users-view", "sessions-view", "resources-view", "action-dialog"]) {
+  for (const id of ["login-view", "app-view", "users-view", "sessions-view", "resources-view", "history-view", "history-search", "history-filter", "history-table", "action-dialog"]) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
+});
+
+test("RDP history is wired to an authenticated route and scheduled sync", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "Start-Panel.ps1"), "utf8");
+  const helpers = fs.readFileSync(path.join(__dirname, "..", "lib", "RdpHistory.ps1"), "utf8");
+  assert.match(script, /Use-PodeScript -Path \$historyHelpersPath/);
+  assert.match(script, /Add-PodeSchedule -Name "SyncRdpHistory" -Cron "\* \* \* \* \*"/);
+  assert.match(script, /Add-PodeRoute -Method Get -Path "\/api\/history"[\s\S]+?StatusCode 401[\s\S]+?Sync-RdpHistory[\s\S]+?Get-RdpHistory/);
+  assert.match(helpers, /EventID=21 or EventID=23 or EventID=24 or EventID=25/);
+  assert.match(helpers, /Move-Item -LiteralPath \$temporary -Destination \$path -Force/);
+  const html = fs.readFileSync(path.join(publicPath, "index.html"), "utf8");
+  for (const id of ["history-previous", "history-next", "history-count"]) assert.ok(html.includes(`id="${id}"`), id);
+  const js = fs.readFileSync(path.join(publicPath, "app.js"), "utf8");
+  assert.match(js, /params\.set\("user", user\)/);
+  assert.match(js, /params\.set\("action", action\)/);
+  assert.match(js, /params\.set\("offset", String\(state\.historyOffset\)\)/);
 });
 
 test("startup configures Pode sessions without unsupported SameSite parameters", () => {

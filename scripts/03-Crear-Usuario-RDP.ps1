@@ -1,19 +1,20 @@
 ﻿<#
 .SYNOPSIS
-    Crea (o actualiza) un usuario local con acceso a Escritorio Remoto (RDP)
-    en Windows Server 2025.
+    Crea (o actualiza) un usuario de Active Directory o local con acceso RDP.
 
 .DESCRIPTION
     Script independiente y seguro (sin contraseñas en texto plano) para dar de alta
-    usuarios RDP locales:
+    usuarios RDP:
+      - En un equipo unido al dominio o en un controlador de dominio usa Active
+        Directory automáticamente; usa -LocalOnly para forzar una cuenta local.
       - Por defecto aplica mínimo privilegio: añade el usuario únicamente al grupo
         Remote Desktop Users / Usuarios de escritorio remoto (SID S-1-5-32-555).
       - Con -AsAdmin también lo añade al grupo Administrators / Administradores
-        (SID S-1-5-32-544).
+        local (SID S-1-5-32-544); en Active Directory usa -ADGroup explícitamente.
       - Funciona independientemente del idioma del sistema operativo (español o inglés).
       - Si no se pasa -Password, solicita y confirma la contraseña de forma interactiva.
-      - Detecta si el equipo es un Controlador de Dominio (AD DC), donde deben usarse
-        cuentas de Active Directory (New-ADUser).
+      - En Active Directory usa el contenedor Users del dominio salvo que se indique
+        -OrganizationalUnit; -ADGroup permite indicar grupos de dominio específicos.
 
     Diseñado para ser idempotente: puede ejecutarse varias veces de forma segura.
 
@@ -40,8 +41,28 @@
     Permite cambiar la contraseña de un usuario existente de forma interactiva
     (si pasas -Password, también se actualiza).
 
+.PARAMETER ActiveDirectory
+    Fuerza el modo Active Directory; también se selecciona automáticamente si el
+    equipo está unido al dominio o es un controlador de dominio.
+
+.PARAMETER LocalOnly
+    Fuerza una cuenta local en un servidor miembro; no está disponible en un DC.
+
+.PARAMETER OrganizationalUnit
+    DN de la OU o contenedor donde crear usuarios de Active Directory.
+
+.PARAMETER ADGroup
+    Grupos de Active Directory a los que agregar la cuenta. Por defecto usa el
+    grupo integrado Remote Desktop Users del dominio (SID S-1-5-32-555).
+
+.PARAMETER Server
+    Nombre del controlador de dominio que usará el módulo ActiveDirectory.
+
 .EXAMPLE
     .\03-Crear-Usuario-RDP.ps1 -UserName "operador-rdp"
+
+.EXAMPLE
+    .\03-Crear-Usuario-RDP.ps1 -UserName "operador-rdp" -ActiveDirectory -ADGroup "RDP-Usuarios"
 
 .EXAMPLE
     .\03-Crear-Usuario-RDP.ps1 -UserName "soporte-admin" -AsAdmin -FullName "Soporte TI"
@@ -75,7 +96,17 @@ param(
 
     [switch]$PasswordNeverExpires,
 
-    [switch]$UpdatePasswordIfExists
+    [switch]$UpdatePasswordIfExists,
+
+    [switch]$ActiveDirectory,
+
+    [switch]$LocalOnly,
+
+    [string]$OrganizationalUnit,
+
+    [string[]]$ADGroup,
+
+    [string]$Server
 )
 
 Set-StrictMode -Version Latest
@@ -137,21 +168,137 @@ function Add-MemberToGroupBySid {
     return $groupName
 }
 
+function Set-DirectoryRdpUser {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [string]$UserName,
+        [string]$FullName,
+        [string]$Description,
+        [System.Security.SecureString]$Password,
+        [bool]$PasswordNeverExpires,
+        [bool]$UpdatePasswordIfExists,
+        [string]$OrganizationalUnit,
+        [string[]]$ADGroup,
+        [string]$Server
+    )
+
+    $serverOption = @{}
+    if (-not [string]::IsNullOrWhiteSpace($Server)) { $serverOption.Server = $Server }
+    $domain = if ($serverOption.Count) {
+        Get-ADDomain @serverOption -ErrorAction Stop
+    } else {
+        Get-ADDomain -Current LocalComputer -ErrorAction Stop
+    }
+    if ([string]::IsNullOrWhiteSpace($domain.DNSRoot)) { throw "No se pudo determinar el dominio DNS de Active Directory." }
+
+    $path = if ([string]::IsNullOrWhiteSpace($OrganizationalUnit)) { $domain.UsersContainer } else { $OrganizationalUnit }
+    if ([string]::IsNullOrWhiteSpace($path)) { throw "No se pudo determinar el contenedor de usuarios del dominio. Usa -OrganizationalUnit." }
+    if (-not [string]::IsNullOrWhiteSpace($OrganizationalUnit)) {
+        $null = Get-ADObject -Identity $OrganizationalUnit @serverOption -ErrorAction Stop
+    }
+
+    $groupNames = if ($ADGroup) { @($ADGroup) } else { @("S-1-5-32-555") }
+    $groups = @()
+    foreach ($group in $groupNames) {
+        $groups += Get-ADGroup -Identity $group @serverOption -ErrorAction Stop
+    }
+
+    $existing = Get-ADUser -Filter { SamAccountName -eq $UserName } -Properties PasswordNeverExpires @serverOption -ErrorAction Stop
+    if ($existing -is [array]) {
+        if ($existing.Count -gt 1) { throw "Se encontraron varias cuentas con el nombre '$UserName'." }
+        $existing = if ($existing.Count) { $existing[0] } else { $null }
+    }
+    $identity = if ($existing) { $existing.DistinguishedName } else { $null }
+
+    if (-not $existing) {
+        if ($PSCmdlet.ShouldProcess("$UserName@$($domain.DNSRoot)", "Crear usuario de Active Directory")) {
+            $securePwd = if ($null -ne $Password) { $Password } else { Read-ConfirmedSecurePassword -TargetUser $UserName }
+            $properties = @{
+                Name = $UserName
+                SamAccountName = $UserName
+                UserPrincipalName = "$UserName@$($domain.DNSRoot)"
+                AccountPassword = $securePwd
+                Enabled = $true
+                Path = $path
+                DisplayName = $FullName
+                Description = $Description
+                ErrorAction = "Stop"
+            }
+            if ($PasswordNeverExpires) { $properties.PasswordNeverExpires = $true }
+            New-ADUser @properties @serverOption
+            $created = Get-ADUser -Filter { SamAccountName -eq $UserName } @serverOption -ErrorAction Stop
+            if (-not $created) { throw "No se pudo recuperar la cuenta '$UserName' después de crearla." }
+            $identity = $created.DistinguishedName
+            Write-Host "  Usuario de Active Directory creado: $UserName" -ForegroundColor Green
+        }
+    } else {
+        Write-Host "  OK (el usuario de Active Directory '$UserName' ya existe)." -ForegroundColor DarkGray
+        if (-not $existing.Enabled -and $PSCmdlet.ShouldProcess($identity, "Habilitar usuario de Active Directory")) {
+            Enable-ADAccount -Identity $identity @serverOption -ErrorAction Stop
+        }
+        if (($null -ne $Password -or $UpdatePasswordIfExists) -and $PSCmdlet.ShouldProcess($identity, "Actualizar contraseña de Active Directory")) {
+            $securePwd = if ($null -ne $Password) { $Password } else { Read-ConfirmedSecurePassword -TargetUser $UserName }
+            Set-ADAccountPassword -Identity $identity -NewPassword $securePwd -Reset @serverOption -ErrorAction Stop
+        }
+        if ($PasswordNeverExpires -and -not $existing.PasswordNeverExpires -and $PSCmdlet.ShouldProcess($identity, "Establecer PasswordNeverExpires en Active Directory")) {
+            Set-ADUser -Identity $identity -PasswordNeverExpires $true @serverOption -ErrorAction Stop
+        }
+    }
+
+    foreach ($group in $groups) {
+        $alreadyMember = $false
+        if ($identity) {
+            $members = @(Get-ADGroupMember -Identity $group.DistinguishedName -Recursive @serverOption -ErrorAction Stop)
+            $alreadyMember = @($members | Where-Object { $_.DistinguishedName -eq $identity }).Count -gt 0
+        }
+        if ($alreadyMember) {
+            Write-Host "  OK (ya pertenece al grupo '$($group.Name)'): $UserName" -ForegroundColor DarkGray
+        } elseif ($PSCmdlet.ShouldProcess($group.Name, "Agregar '$UserName' al grupo de Active Directory")) {
+            Add-ADGroupMember -Identity $group.DistinguishedName -Members $identity @serverOption -ErrorAction Stop
+            Write-Host "  Añadido a '$($group.Name)': $UserName" -ForegroundColor Green
+        }
+    }
+
+    Write-Host ""
+    Write-Host "Resumen:" -ForegroundColor Cyan
+    Write-Host "  Dominio        : $($domain.DNSRoot)"
+    Write-Host "  Usuario        : $UserName ($FullName)"
+    Write-Host "  Inicio de sesión: $UserName@$($domain.DNSRoot)"
+    Write-Host "  Contenedor     : $path"
+    Write-Host "  Grupos AD      : $($groups.Name -join ', ')"
+}
+
 #endregion
 
 #region 1. Validaciones previas
-
-$domainRole = (Get-CimInstance -ClassName Win32_ComputerSystem).DomainRole
-if ($domainRole -in @(4, 5)) {
-    throw "Este servidor es un Controlador de Dominio (AD DC). Los usuarios locales no están disponibles; usa New-ADUser y agrégalos al grupo correspondiente en Active Directory."
-}
 
 if ($UserName.Length -gt 20 -or $UserName -match '["/\\\[\]:;|=,+*?<>@]') {
     throw "El nombre de usuario '$UserName' no es válido (máx. 20 caracteres, sin caracteres especiales: `" / \ [ ] : ; | = , + * ? < > @)."
 }
 
+if ($ActiveDirectory -and $LocalOnly) { throw "No puedes combinar -ActiveDirectory y -LocalOnly." }
+if ($LocalOnly -and ($OrganizationalUnit -or $ADGroup -or $Server)) { throw "-OrganizationalUnit, -ADGroup y -Server solo se usan con Active Directory." }
+
 if ([string]::IsNullOrWhiteSpace($FullName)) {
     $FullName = $UserName
+}
+
+$computer = Get-CimInstance -ClassName Win32_ComputerSystem
+$isDomainController = $computer.DomainRole -in @(4, 5)
+if ($LocalOnly -and $isDomainController) { throw "Un controlador de dominio no admite usuarios locales. Omite -LocalOnly." }
+$useActiveDirectory = -not $LocalOnly -and ($ActiveDirectory -or $isDomainController -or $computer.PartOfDomain)
+
+if ($useActiveDirectory) {
+    if ($AsAdmin) { throw "En Active Directory, -AsAdmin no concede permisos de administrador local. Usa -ADGroup solo si necesitas un grupo administrativo explícito." }
+    if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
+        throw "El módulo ActiveDirectory no está instalado. En Windows Server instala RSAT-AD-PowerShell (Install-WindowsFeature RSAT-AD-PowerShell) o usa -LocalOnly si es un servidor miembro."
+    }
+    Import-Module -Name ActiveDirectory -ErrorAction Stop
+    Write-Host "[1/3] Verificando usuario de Active Directory '$UserName'..." -ForegroundColor Cyan
+    Set-DirectoryRdpUser -UserName $UserName -FullName $FullName -Description $Description -Password $Password `
+        -PasswordNeverExpires:$PasswordNeverExpires -UpdatePasswordIfExists:$UpdatePasswordIfExists `
+        -OrganizationalUnit $OrganizationalUnit -ADGroup $ADGroup -Server $Server -WhatIf:$WhatIfPreference
+    return
 }
 
 #endregion

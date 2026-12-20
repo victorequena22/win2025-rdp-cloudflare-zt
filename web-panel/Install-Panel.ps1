@@ -4,6 +4,11 @@
 .DESCRIPTION
     Conserva la configuración existente; use -LicenseSeatLimit para actualizar
     explícitamente los cupos o -ResetOperatorPassword para cambiar la contraseña.
+    Registra el inicio automático del panel al arrancar Windows.
+.PARAMETER StartNow
+    Inicia también el panel inmediatamente después de registrar la tarea.
+.PARAMETER NoStartup
+    No registra el inicio automático; si ya existe, lo deshabilita.
 #>
 
 #Requires -RunAsAdministrator
@@ -17,13 +22,68 @@ param(
     [string]$OperatorUser = "operador-panel",
     [System.Security.SecureString]$Password,
     [switch]$ResetOperatorPassword,
-    [switch]$TrustCertificate
+    [switch]$TrustCertificate,
+    [switch]$StartNow,
+    [switch]$NoStartup
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 . (Join-Path -Path $PSScriptRoot -ChildPath "lib\RdpHelpers.ps1")
+
+if ($StartNow -and $NoStartup) { throw "No se pueden combinar -StartNow y -NoStartup." }
+
+function Set-PanelStartupTask {
+    param(
+        [string]$TaskName = "RDP-WebPanel",
+        [string]$StartScript,
+        [string]$ConfigPath,
+        [switch]$NoStartup,
+        [switch]$StartNow
+    )
+
+    if ($NoStartup) {
+        $taskErrors = @()
+        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue -ErrorVariable taskErrors
+        $unexpectedErrors = @($taskErrors | Where-Object { $_.CategoryInfo.Category -ne [System.Management.Automation.ErrorCategory]::ObjectNotFound })
+        if ($unexpectedErrors.Count -gt 0) {
+            throw $unexpectedErrors[0]
+        }
+        if ($task) {
+            Disable-ScheduledTask -TaskName $TaskName -ErrorAction Stop | Out-Null
+        }
+        return
+    }
+
+    $startScript = (Resolve-Path -LiteralPath $StartScript).ProviderPath
+    $configPath = (Resolve-Path -LiteralPath $ConfigPath).ProviderPath
+    $workingDirectory = Split-Path -Path $startScript -Parent
+    $powerShell = Join-Path -Path $PSHOME -ChildPath "pwsh.exe"
+    if (-not (Test-Path -LiteralPath $powerShell -PathType Leaf)) {
+        $powerShell = Join-Path -Path $PSHOME -ChildPath "powershell.exe"
+    }
+    if (-not (Test-Path -LiteralPath $powerShell -PathType Leaf)) {
+        $powerShell = Join-Path -Path $env:SystemRoot -ChildPath "System32\WindowsPowerShell\v1.0\powershell.exe"
+    }
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -ConfigPath "{1}" -NoBrowser' -f $startScript, $configPath
+    $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $workingDirectory
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $trigger.Delay = "PT30S"
+    $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 `
+        -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    $definition = New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+        -Description "Inicia el panel web RDP al arrancar Windows."
+    $task = Register-ScheduledTask -TaskName $TaskName -InputObject $definition -Force -ErrorAction Stop
+    if ($StartNow) {
+        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        if ($task.State -ne "Running") {
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop | Out-Null
+        }
+    }
+}
 
 function Get-PanelSecret {
     $bytes = New-Object byte[] 64
@@ -181,9 +241,18 @@ try {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
 }
 
+Set-PanelStartupTask -StartScript (Join-Path -Path $PSScriptRoot -ChildPath "Start-Panel.ps1") `
+    -ConfigPath $ConfigPath -NoStartup:$NoStartup -StartNow:$StartNow
+
 Write-Host "Panel preparado. Configuración: $ConfigPath"
 Write-Host "Certificado público: $publicCert (no contiene la clave privada)."
 if (-not $TrustCertificate) {
     Write-Host "Si el navegador no confía en el certificado, importa ese archivo .cer en Autoridades raíz de confianza del equipo cliente."
 }
-Write-Host "Inicia el panel con: .\web-panel\Start-Panel.ps1"
+if ($NoStartup) {
+    Write-Host "Inicio automático deshabilitado. Para iniciarlo manualmente: .\web-panel\Start-Panel.ps1"
+} elseif ($StartNow) {
+    Write-Host "Panel iniciado mediante la tarea RDP-WebPanel; se iniciará también al arrancar Windows."
+} else {
+    Write-Host "El panel se iniciará al arrancar Windows. Para iniciarlo ahora: Start-ScheduledTask -TaskName RDP-WebPanel"
+}

@@ -1,9 +1,10 @@
 "use strict";
 
 const panel = (() => {
-  const state = { csrf: "", user: "", listenAddress: "", view: "users", users: [], summary: null, sessions: [], resources: null, action: null };
+  const state = { csrf: "", user: "", listenAddress: "", view: "users", users: [], summary: null, sessions: [], resources: null, history: null, historyOffset: 0, historyRequest: 0, action: null };
   const userStatuses = { active: "Activo", banned: "Baneado", revoked: "Revocado" };
   const sessionStatuses = { active: "Activa", disconnected: "Desconectada" };
+  const historyStatuses = { login: "Entrada", logout: "Salida (cierre)", disconnect: "Desconexión", reconnect: "Reconexión" };
   const serviceStatuses = { Running: "En ejecución", Stopped: "Detenido", Paused: "Pausado", StartPending: "Iniciando", StopPending: "Deteniéndose", ContinuePending: "Reanudando", PausePending: "Pausando", NotInstalled: "No instalado" };
   const $ = (id) => document.getElementById(id);
   const visible = (id, value) => { $(id).hidden = !value; };
@@ -143,6 +144,39 @@ const panel = (() => {
     visible("sessions-table-wrap", !!state.sessions.length);
   }
 
+  function renderHistory() {
+    const rows = $("history-table");
+    rows.replaceChildren();
+    const entries = list(state.history?.entries);
+    for (const entry of entries) {
+      const row = document.createElement("tr");
+      cell(row, value(entry.userName));
+      cell(row, badge(historyStatuses[entry.action] || value(entry.action), entry.action === "login" || entry.action === "reconnect" ? "active" : entry.action === "logout" ? "stopped" : "disconnected"));
+      cell(row, date(entry.timestamp));
+      cell(row, value(entry.address, "No disponible"));
+      cell(row, number(entry.sessionId));
+      rows.append(row);
+    }
+    visible("history-empty", !entries.length);
+    visible("history-table-wrap", !!entries.length);
+    const total = state.history?.total || 0;
+    visible("history-pagination", total > 0);
+    $("history-count").textContent = total ? `${state.historyOffset + 1}–${state.historyOffset + entries.length} de ${total} eventos` : "";
+    $("history-previous").disabled = state.historyOffset === 0;
+    $("history-next").disabled = state.historyOffset + entries.length >= total;
+  }
+
+  function historyPath() {
+    const params = new URLSearchParams();
+    const user = $("history-search").value.trim();
+    const action = $("history-filter").value;
+    if (user) params.set("user", user);
+    if (action) params.set("action", action);
+    if (state.historyOffset) params.set("offset", String(state.historyOffset));
+    const query = params.toString();
+    return `/api/history${query ? `?${query}` : ""}`;
+  }
+
   function resourceItem(parent, title, detail, status) {
     const item = text("div", "", "resource-item");
     const heading = text("div", "");
@@ -207,6 +241,7 @@ const panel = (() => {
     const config = {
       users: { path: "/api/users", render: renderUsers },
       sessions: { path: "/api/sessions", render: renderSessions },
+      history: { path: historyPath(), render: renderHistory },
       resources: { path: "/api/resources", render: renderResources }
     }[view];
     if (!config) return;
@@ -214,32 +249,37 @@ const panel = (() => {
     visible(`${view}-loading`, true);
     if (view === "users") visible("users-table-wrap", false);
     if (view === "sessions") visible("sessions-table-wrap", false);
+    if (view === "history") { visible("history-table-wrap", false); visible("history-pagination", false); }
     if (view === "resources") visible("resources-content", false);
     if (view !== "resources") visible(`${view}-empty`, false);
+    const requestId = view === "history" ? ++state.historyRequest : 0;
     try {
       const data = await request(config.path);
+      if (view === "history" && requestId !== state.historyRequest) return;
       if (view === "users") { state.users = list(data.users); state.summary = data.summary; }
       if (view === "sessions") state.sessions = list(data.sessions);
+      if (view === "history") state.history = data;
       if (view === "resources") { state.resources = data; visible("resources-content", true); }
       config.render();
     } catch (error) {
+      if (view === "history" && requestId !== state.historyRequest) return;
       if (error.status === 401) { showLogin("Tu sesión expiró. Inicia sesión de nuevo."); return; }
       feedback(`${view}-error`, error.message);
     } finally {
-      visible(`${view}-loading`, false);
+      if (view !== "history" || requestId === state.historyRequest) visible(`${view}-loading`, false);
     }
   }
 
   function changeView(view) {
-    if (!["users", "sessions", "resources"].includes(view)) return;
+    if (!["users", "sessions", "resources", "history"].includes(view)) return;
     state.view = view;
-    for (const name of ["users", "sessions", "resources"]) visible(`${name}-view`, name === view);
+    for (const name of ["users", "sessions", "resources", "history"]) visible(`${name}-view`, name === view);
     for (const button of document.querySelectorAll("[data-view]")) {
       const active = button.dataset.view === view;
       button.classList.toggle("selected", active);
       if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
     }
-    $("breadcrumb").textContent = { users: "Usuarios", sessions: "Sesiones", resources: "Monitoreo" }[view];
+    $("breadcrumb").textContent = { users: "Usuarios", sessions: "Sesiones", resources: "Monitoreo", history: "Historial RDP" }[view];
     refresh(view);
   }
 
@@ -356,6 +396,11 @@ const panel = (() => {
     document.querySelectorAll("[data-refresh]").forEach((node) => node.addEventListener("click", () => refresh()));
     $("user-search").addEventListener("input", renderUsers);
     $("user-filter").addEventListener("change", renderUsers);
+    const filterHistory = () => { state.historyOffset = 0; refresh("history"); };
+    $("history-search").addEventListener("input", filterHistory);
+    $("history-filter").addEventListener("change", filterHistory);
+    $("history-previous").addEventListener("click", () => { state.historyOffset = Math.max(0, state.historyOffset - 50); refresh("history"); });
+    $("history-next").addEventListener("click", () => { state.historyOffset += 50; refresh("history"); });
     $("create-user").addEventListener("click", () => openAction("create"));
     $("action-form").addEventListener("submit", submitAction);
     document.querySelectorAll("[data-close]").forEach((node) => node.addEventListener("click", () => $("action-dialog").close()));

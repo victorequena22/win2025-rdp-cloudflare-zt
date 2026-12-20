@@ -5,12 +5,13 @@
 
 .DESCRIPTION
     Escucha exclusivamente por HTTPS en la IP Loopback configurada en config.json
-    (por defecto 10.10.0.5:8443). Provee únicamente las 5 funciones solicitadas:
+    (por defecto 10.10.0.5:8443). Provee las siguientes funciones:
       1. Alta de usuario (solo RDP S-1-5-32-555; reasignación de cuentas revocadas).
       2. Baja de usuario (revoca RDP + cierre de sesión; conserva la cuenta y libera cupo).
       3. Baneo (cierre de sesión + deshabilita cuenta + motivo/duración opcional + desbaneo).
       4. Cierre forzado de sesión (quser/logoff solo no administradores).
       5. Monitoreo de recursos (CPU, RAM, discos, procesos, servicios y sesiones).
+      6. Historial persistente de entradas y salidas RDP desde el registro de Windows.
 
     Antes de ejecutar por primera vez, corre .\Install-Panel.ps1.
 
@@ -52,6 +53,7 @@ if (-not (Test-Path -Path $dataDir)) {
 }
 
 $helpersPath = Join-Path -Path $panelRoot -ChildPath "lib\RdpHelpers.ps1"
+$historyHelpersPath = Join-Path -Path $panelRoot -ChildPath "lib\RdpHistory.ps1"
 $publicPath = Join-Path -Path $panelRoot -ChildPath "public"
 
 $serverConfig = @{
@@ -124,6 +126,8 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
     # Cargar helpers en todos los runspaces de Pode
     Use-PodeScript -Path $helpersPath
+    Use-PodeScript -Path $historyHelpersPath
+    . $historyHelpersPath
 
     # 1. Endpoint HTTPS exclusivamente en la IP Loopback (nunca en 0.0.0.0)
     if (-not [string]::IsNullOrWhiteSpace($serverConfig.CertificateThumbprint)) {
@@ -172,6 +176,23 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         Lock-PodeObject -ScriptBlock {
             Invoke-ExpiredBanCleanup -DataDirectory $cfg.DataDirectory | Out-Null
         }
+    }
+
+    Add-PodeSchedule -Name "SyncRdpHistory" -Cron "* * * * *" -ScriptBlock {
+        $cfg = Get-PodeState -Name "Config"
+        try {
+            Lock-PodeObject -ScriptBlock {
+                Sync-RdpHistory -DataDirectory $cfg.DataDirectory
+            }
+        } catch {
+            Write-Warning "No se pudo sincronizar el historial RDP: $($_.Exception.Message)"
+        }
+    }
+
+    try {
+        Sync-RdpHistory -DataDirectory $serverConfig.DataDirectory
+    } catch {
+        Write-Warning "No se pudo sincronizar el historial RDP al iniciar: $($_.Exception.Message)"
     }
 
     #region Autenticación (login / logout / estado)
@@ -685,6 +706,41 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
             $result = @{ code = 200; payload = @{ ok = $true; message = "Sesión #$sessionId de '$($target.userName)' cerrada." } }
         }
         Write-PodeJsonResponse -StatusCode $result.code -Value $result.payload
+    }
+
+    #endregion
+
+    #region Historial RDP
+
+    Add-PodeRoute -Method Get -Path "/api/history" -ScriptBlock {
+        if ($null -eq $WebEvent.Session.Data -or $WebEvent.Session.Data.Auth -ne $true) {
+            Write-PodeJsonResponse -StatusCode 401 -Value @{ error = "Sesión expirada o no iniciada." }
+            return
+        }
+        $userName = [string]$WebEvent.Query["user"]
+        $action = [string]$WebEvent.Query["action"]
+        $offset = 0
+        $limit = 50
+        $offsetText = [string]$WebEvent.Query["offset"]
+        $limitText = [string]$WebEvent.Query["limit"]
+        if ($userName.Length -gt 200 -or ($action -ne "" -and $action -notin @("login", "logout", "disconnect", "reconnect")) -or
+            ($offsetText -ne "" -and (-not [int]::TryParse($offsetText, [ref]$offset) -or $offset -lt 0)) -or
+            ($limitText -ne "" -and (-not [int]::TryParse($limitText, [ref]$limit) -or $limit -lt 1 -or $limit -gt 100))) {
+            Write-PodeJsonResponse -StatusCode 400 -Value @{ error = "Filtros o paginación del historial inválidos." }
+            return
+        }
+        $cfg = Get-PodeState -Name "Config"
+        try {
+            $history = $null
+            Lock-PodeObject -ScriptBlock {
+                Sync-RdpHistory -DataDirectory $cfg.DataDirectory
+                $history = Get-RdpHistory -DataDirectory $cfg.DataDirectory -UserName $userName -Action $action -Offset $offset -Limit $limit
+            }
+            Write-PodeJsonResponse -Value $history
+        } catch {
+            Write-Warning "No se pudo leer el historial RDP: $($_.Exception.Message)"
+            Write-PodeJsonResponse -StatusCode 503 -Value @{ error = "No se pudo leer el historial RDP. Comprueba el registro operativo de TerminalServices y los permisos del panel." }
+        }
     }
 
     #endregion
