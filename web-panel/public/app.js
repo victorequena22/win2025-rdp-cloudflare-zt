@@ -107,6 +107,7 @@ const panel = (() => {
       cell(row, date(user.lastLogon));
       const actions = cell(row, "");
       const controls = text("div", "", "actions");
+      controls.append(button("Ver historial", () => openUserHistory(user.userName)));
       if (user.status === "revoked") controls.append(button("Reasignar RDP", () => openAction("reassign", user)));
       if (user.status === "banned") controls.append(button("Desbanear", () => openAction("unban", user)));
       if (user.status !== "banned") controls.append(button("Banear", () => openAction("ban", user), "danger"));
@@ -137,12 +138,21 @@ const panel = (() => {
       cell(row, date(session.logonTime));
       cell(row, value(session.idleTime));
       const controls = text("div", "", "actions");
+      controls.append(button("Ver historial", () => openUserHistory(session.userName)));
       controls.append(button("Cerrar sesión", () => openAction("logoff", session), "danger"));
       cell(row, controls);
       rows.append(row);
     }
     visible("sessions-empty", !state.sessions.length);
     visible("sessions-table-wrap", !!state.sessions.length);
+  }
+
+  function openUserHistory(userName) {
+    $("history-search").value = userName || "";
+    $("history-filter").value = "";
+    $("history-partial").checked = false;
+    state.historyOffset = 0;
+    changeView("history");
   }
 
   function renderHistory() {
@@ -167,15 +177,20 @@ const panel = (() => {
     $("history-next").disabled = state.historyOffset + entries.length >= total;
   }
 
-  function historyPath() {
+  function historyQuery(user, action, offset, partial) {
     const params = new URLSearchParams();
-    const user = $("history-search").value.trim();
-    const action = $("history-filter").value;
-    if (user) params.set("user", user);
+    if (user.trim()) {
+      params.set("user", user.trim());
+      if (!partial) params.set("exact", "true");
+    }
     if (action) params.set("action", action);
-    if (state.historyOffset) params.set("offset", String(state.historyOffset));
+    if (offset) params.set("offset", String(offset));
     const query = params.toString();
     return `/api/history${query ? `?${query}` : ""}`;
+  }
+
+  function historyPath() {
+    return historyQuery($("history-search").value, $("history-filter").value, state.historyOffset, $("history-partial").checked);
   }
 
   function resourceItem(parent, title, detail, status) {
@@ -400,6 +415,7 @@ const panel = (() => {
     const filterHistory = () => { state.historyOffset = 0; refresh("history"); };
     $("history-search").addEventListener("input", filterHistory);
     $("history-filter").addEventListener("change", filterHistory);
+    $("history-partial").addEventListener("change", filterHistory);
     $("history-previous").addEventListener("click", () => { state.historyOffset = Math.max(0, state.historyOffset - 50); refresh("history"); });
     $("history-next").addEventListener("click", () => { state.historyOffset += 50; refresh("history"); });
     $("create-user").addEventListener("click", () => openAction("create"));
@@ -415,7 +431,7 @@ const panel = (() => {
     }).catch((error) => showLogin(error.message));
   }
 
-  return { start, request, date, list, number, percent };
+  return { start, request, date, list, number, percent, historyQuery };
 })();
 
 if (typeof document !== "undefined") panel.start();

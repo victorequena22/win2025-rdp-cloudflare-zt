@@ -71,6 +71,28 @@ Describe "RDP history" {
         $history.entries[0].address | Should Be "127.0.0.1"
     }
 
+    It "finds only the requested account and supports exact qualified names and partial matches" {
+        $script:events = @(
+            (New-HistoryEvent 21 1 -User "SERVER\ana" -Address "10.0.0.5"),
+            (New-HistoryEvent 23 2 -User "SERVER\ana"),
+            (New-HistoryEvent 21 3 -User "DOMAIN\ANA" -Address "10.0.0.6"),
+            (New-HistoryEvent 21 4 -User "SERVER\juana" -Address "10.0.0.7"),
+            (New-HistoryEvent 21 5 -User "SERVER\ana2" -Address "10.0.0.8"),
+            (New-HistoryEvent 21 6 -User "DOMAIN\other" -Address "10.0.0.9")
+        )
+        $script:latest = 6
+        Sync-RdpHistory -DataDirectory $script:historyData
+
+        $exact = Get-RdpHistory -DataDirectory $script:historyData -UserName " ANA " -Exact
+        $exact.total | Should Be 3
+        ($exact.entries.userName -join ",") | Should Be "DOMAIN\ANA,SERVER\ana,SERVER\ana"
+        (Get-RdpHistory -DataDirectory $script:historyData -UserName "server\Ana" -Exact).total | Should Be 2
+        (Get-RdpHistory -DataDirectory $script:historyData -UserName "ana" -Action "logout" -Exact).total | Should Be 1
+        (Get-RdpHistory -DataDirectory $script:historyData -UserName "missing\ana" -Exact).total | Should Be 0
+        (Get-RdpHistory -DataDirectory $script:historyData -UserName "ana").total | Should Be 5
+        (Get-RdpHistory -DataDirectory $script:historyData -UserName "ANA" -Action "login" -Exact -Offset 1 -Limit 1).entries[0].userName | Should Be "SERVER\ana"
+    }
+
     It "continues after restart, handles a wrapped log and does not duplicate persisted records" {
         $script:events = @((New-HistoryEvent 21 10 -Address "10.0.0.5"), (New-HistoryEvent 23 11))
         $script:latest = 11

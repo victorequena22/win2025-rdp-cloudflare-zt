@@ -103,12 +103,17 @@ function Get-RdpHistory {
         [string]$UserName = "",
         [string]$Action = "",
         [int]$Offset = 0,
-        [int]$Limit = 50
+        [int]$Limit = 50,
+        [switch]$Exact
     )
 
     $state = Get-RdpHistoryState -DataDirectory $DataDirectory
+    $userFilter = $UserName.Trim()
+    $qualified = $userFilter.Contains("\")
     $matching = @($state.entries | Where-Object {
-        ([string]::IsNullOrWhiteSpace($UserName) -or $_.userName.IndexOf($UserName, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+        ($userFilter -eq "" -or
+            ($Exact -and [string]::Equals($(if ($qualified) { [string]$_.userName } else { ([string]$_.userName).Split("\")[-1] }), $userFilter, [StringComparison]::OrdinalIgnoreCase)) -or
+            (-not $Exact -and $_.userName.IndexOf($userFilter, [StringComparison]::OrdinalIgnoreCase) -ge 0)) -and
         ([string]::IsNullOrWhiteSpace($Action) -or $_.action -eq $Action)
     })
     $entries = @()

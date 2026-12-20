@@ -91,6 +91,9 @@ nav { display: grid; gap: .3rem; margin-top: .65rem; }
 .filters { display: flex; gap: .75rem; padding: 0 1.25rem 1.25rem; }
 .filters input { flex: 1; }
 .filters select { width: 190px; }
+.history-options { padding: 0 1.25rem 1.25rem; color: var(--muted); font-size: .85rem; }
+.history-options label { display: inline-flex; align-items: center; gap: .5rem; }
+.history-options input { width: auto; min-height: auto; margin: 0; accent-color: var(--accent); }
 .table-wrap { overflow: auto; }
 table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; white-space: nowrap; }
 th { color: var(--muted); font-size: .74rem; font-weight: 600; }

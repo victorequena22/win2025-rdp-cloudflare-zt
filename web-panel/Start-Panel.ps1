@@ -722,22 +722,25 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         }
         $userName = [string]$WebEvent.Query["user"]
         $action = [string]$WebEvent.Query["action"]
+        $exactText = [string]$WebEvent.Query["exact"]
         $offset = 0
         $limit = 50
         $offsetText = [string]$WebEvent.Query["offset"]
         $limitText = [string]$WebEvent.Query["limit"]
         if ($userName.Length -gt 200 -or ($action -ne "" -and $action -notin @("login", "logout", "disconnect", "reconnect")) -or
+            ($exactText -ne "" -and $exactText -notin @("true", "false")) -or
             ($offsetText -ne "" -and (-not [int]::TryParse($offsetText, [ref]$offset) -or $offset -lt 0)) -or
             ($limitText -ne "" -and (-not [int]::TryParse($limitText, [ref]$limit) -or $limit -lt 1 -or $limit -gt 100))) {
             Write-PodeJsonResponse -StatusCode 400 -Value @{ error = "Filtros o paginación del historial inválidos." }
             return
         }
+        $exact = $exactText -eq "true"
         $cfg = Get-PodeState -Name "Config"
         try {
             $history = $null
             Lock-PodeObject -ScriptBlock {
                 Sync-RdpHistory -DataDirectory $cfg.DataDirectory
-                $history = Get-RdpHistory -DataDirectory $cfg.DataDirectory -UserName $userName -Action $action -Offset $offset -Limit $limit
+                $history = Get-RdpHistory -DataDirectory $cfg.DataDirectory -UserName $userName -Action $action -Offset $offset -Limit $limit -Exact:$exact
             }
             Write-PodeJsonResponse -Value $history
         } catch {

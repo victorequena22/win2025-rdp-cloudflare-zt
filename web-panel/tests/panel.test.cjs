@@ -24,9 +24,10 @@ test("static entry point references only local scripts and styles", () => {
     assert.ok(fs.existsSync(path.join(publicPath, asset)));
   }
   assert.doesNotMatch(html, /https?:\/\//);
-  for (const id of ["login-view", "app-view", "users-view", "sessions-view", "resources-view", "history-view", "history-search", "history-filter", "history-table", "action-dialog"]) {
+  for (const id of ["login-view", "app-view", "users-view", "sessions-view", "resources-view", "history-view", "history-search", "history-filter", "history-partial", "history-table", "action-dialog"]) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
+  assert.match(html, /<input id="history-partial" type="checkbox">/);
 });
 
 test("RDP history is wired to an authenticated route and scheduled sync", () => {
@@ -35,14 +36,27 @@ test("RDP history is wired to an authenticated route and scheduled sync", () => 
   assert.match(script, /Use-PodeScript -Path \$historyHelpersPath/);
   assert.match(script, /Add-PodeSchedule -Name "SyncRdpHistory" -Cron "\* \* \* \* \*"/);
   assert.match(script, /Add-PodeRoute -Method Get -Path "\/api\/history"[\s\S]+?StatusCode 401[\s\S]+?Sync-RdpHistory[\s\S]+?Get-RdpHistory/);
+  assert.match(script, /\$exactText -notin @\("true", "false"\)/);
+  assert.match(script, /Get-RdpHistory[^\r\n]+-Exact:\$exact/);
   assert.match(helpers, /EventID=21 or EventID=23 or EventID=24 or EventID=25/);
   assert.match(helpers, /Move-Item -LiteralPath \$temporary -Destination \$path -Force/);
   const html = fs.readFileSync(path.join(publicPath, "index.html"), "utf8");
   for (const id of ["history-previous", "history-next", "history-count"]) assert.ok(html.includes(`id="${id}"`), id);
   const js = fs.readFileSync(path.join(publicPath, "app.js"), "utf8");
-  assert.match(js, /params\.set\("user", user\)/);
+  assert.match(js, /params\.set\("user", user\.trim\(\)\)/);
+  assert.match(js, /if \(!partial\) params\.set\("exact", "true"\)/);
   assert.match(js, /params\.set\("action", action\)/);
-  assert.match(js, /params\.set\("offset", String\(state\.historyOffset\)\)/);
+  assert.match(js, /params\.set\("offset", String\(offset\)\)/);
+  assert.match(js, /button\("Ver historial", \(\) => openUserHistory\(user\.userName\)\)/);
+  assert.match(js, /button\("Ver historial", \(\) => openUserHistory\(session\.userName\)\)/);
+  assert.match(js, /openUserHistory\(userName\) \{[\s\S]+?\$\("history-filter"\)\.value = ""[\s\S]+?\$\("history-partial"\)\.checked = false[\s\S]+?state\.historyOffset = 0[\s\S]+?changeView\("history"\)/);
+});
+
+test("history requests use exact users by default and allow explicit partial searches", () => {
+  assert.equal(panel.historyQuery(" ana ", "", 0, false), "/api/history?user=ana&exact=true");
+  assert.equal(panel.historyQuery("DOMAIN\\ana", "login", 50, false), "/api/history?user=DOMAIN%5Cana&exact=true&action=login&offset=50");
+  assert.equal(panel.historyQuery("ana", "logout", 0, true), "/api/history?user=ana&action=logout");
+  assert.equal(panel.historyQuery("  ", "", 0, false), "/api/history");
 });
 
 test("directory RDP group is optional and account routes use directory-aware helpers", () => {

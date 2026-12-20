@@ -309,7 +309,7 @@ Muestra CPU y núcleos físicos/lógicos, RAM, espacio de discos locales, los 10
 
 ### Historial RDP
 
-Permite buscar por usuario (coincidencia parcial sin distinguir mayúsculas), filtrar por tipo de evento y paginar. Muestra usuario, evento, fecha/hora del navegador, ID de sesión e IP de origen si está disponible. Incluye eventos de administradores y de cuentas ya eliminadas si Windows conserva sus eventos o el panel ya los importó. Los tipos son:
+Permite buscar por usuario, filtrar por tipo de evento y paginar. En **Usuarios** y **Sesiones**, el botón **Ver historial** abre todos los eventos de esa cuenta. Por defecto se busca el nombre exacto sin distinguir mayúsculas: `ana` encuentra `ana` y `DOMINIO\ana`, pero no `juana`; escribe `DOMINIO\ana` para limitarlo a ese dominio. Marca **Buscar coincidencias parciales** si necesitas buscar por fragmentos. Muestra usuario, evento, fecha/hora del navegador, ID de sesión e IP de origen si está disponible. Incluye eventos de administradores y de cuentas ya eliminadas si Windows conserva sus eventos o el panel ya los importó. Los tipos son:
 
 | Evento Windows | Evento del panel | Significado |
 | --- | --- | --- |
@@ -355,9 +355,9 @@ La interfaz usa una API JSON en el mismo origen HTTPS. La cookie de sesión es `
 | `GET` | `/api/sessions` | Sesiones abiertas/desconectadas de cuentas no administradoras. |
 | `POST` | `/api/sessions/logoff` | Cerrar la sesión indicada por `sessionId`. |
 | `GET` | `/api/resources` | Recursos del servidor y estado de los servicios. |
-| `GET` | `/api/history` | Historial RDP; filtros opcionales `user`, `action`, `offset` y `limit`. |
+| `GET` | `/api/history` | Historial RDP; filtros opcionales `user`, `exact`, `action`, `offset` y `limit`. |
 
-Los valores de `action` para el historial son `login`, `logout`, `disconnect` y `reconnect`. `offset` es un índice desde cero; `limit` va de 1 a 100 y por defecto es 50. Los resultados se ordenan del evento más reciente al más antiguo e incluyen `entries`, `total`, `offset`, `limit` y `syncedAt`.
+Los valores de `action` para el historial son `login`, `logout`, `disconnect` y `reconnect`. `exact=true` busca el nombre exacto (sin distinguir mayúsculas) y, con un nombre cualificado, exige el dominio indicado; por compatibilidad, omitir `exact` o indicar `false` mantiene la búsqueda parcial. `offset` es un índice desde cero; `limit` va de 1 a 100 y por defecto es 50. Los resultados se ordenan del evento más reciente al más antiguo e incluyen `entries`, `total`, `offset`, `limit` y `syncedAt`.
 
 ## Solución de problemas
 

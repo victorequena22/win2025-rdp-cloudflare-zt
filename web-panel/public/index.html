@@ -88,12 +88,13 @@
           <article class="panel">
             <div class="panel-heading"><div><h2>Actividad registrada</h2><p>Incluye usuarios administradores y cuentas ya eliminadas si Windows conserva sus eventos.</p></div></div>
             <div class="filters"><label class="sr-only" for="history-search">Buscar por usuario</label><input id="history-search" type="search" maxlength="200" placeholder="Buscar por usuario…"><label class="sr-only" for="history-filter">Filtrar por evento</label><select id="history-filter"><option value="">Todos los eventos</option><option value="login">Entradas</option><option value="logout">Salidas (cierre)</option><option value="disconnect">Desconexiones</option><option value="reconnect">Reconexiones</option></select></div>
+            <div class="history-options"><label for="history-partial"><input id="history-partial" type="checkbox"> Buscar coincidencias parciales</label></div>
             <div id="history-loading" class="empty" role="status">Cargando historial…</div>
             <div id="history-error" class="empty error" role="alert" hidden></div>
             <div id="history-empty" class="empty" hidden>No hay eventos que coincidan con el filtro.</div>
             <div id="history-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Usuario</th><th scope="col">Evento</th><th scope="col">Fecha y hora</th><th scope="col">IP de origen</th><th scope="col">Sesión</th></tr></thead><tbody id="history-table"></tbody></table></div>
             <div id="history-pagination" class="panel-heading" hidden><small id="history-count" class="muted"></small><div class="actions"><button id="history-previous" class="button quiet small" type="button">Anterior</button><button id="history-next" class="button quiet small" type="button">Siguiente</button></div></div>
-            <p class="panel-note">La desconexión no cierra la sesión; la salida corresponde al cierre de sesión. La IP puede ser la del túnel local, no la del cliente final.</p>
+            <p class="panel-note">Por defecto se busca el nombre exacto (sin distinguir mayúsculas); usa DOMINIO\usuario para concretar el dominio. La desconexión no cierra la sesión; la salida corresponde al cierre de sesión. La IP puede ser la del túnel local, no la del cliente final.</p>
           </article>
         </section>
 
