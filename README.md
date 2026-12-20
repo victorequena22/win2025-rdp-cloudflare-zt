@@ -168,7 +168,7 @@ El módulo de AD puede instalarse en Windows Server con `Install-WindowsFeature 
 
 ## Panel web RDP
 
-El panel usa **PowerShell + Pode**, sirve archivos estáticos locales y escucha exclusivamente por **HTTPS** en la IP configurada, nunca en `0.0.0.0` ni `*`. Gestiona cuentas locales no administradoras, sesiones y recursos; su historial RDP también puede mostrar eventos de administradores.
+El panel usa **PowerShell + Pode**, sirve archivos estáticos locales y escucha exclusivamente por **HTTPS** en la IP configurada, nunca en `0.0.0.0` ni `*`. En un equipo unido al dominio o un controlador de dominio gestiona cuentas de **Active Directory**; en un grupo de trabajo gestiona cuentas locales. No muestra cuentas administradoras o protegidas. Su historial RDP también puede mostrar eventos de administradores.
 
 ### Instalar o reinstalar
 
@@ -221,10 +221,11 @@ La plantilla es [config.example.json](web-panel/config.example.json). La configu
 | `CertificateThumbprint` | Vacío al generar | Huella de un certificado con clave privada en `LocalMachine\My`. |
 | `SessionSecret` | Se genera al instalar | Secreto de las sesiones; no debe conservarse el marcador de plantilla. |
 | `OperatorUser` / `-OperatorUser` | `operador-panel` | Usuario del panel, distinto de las cuentas Windows que gestiona. |
+| `DirectoryRdpGroup` / `-DirectoryRdpGroup` | Vacío (`S-1-5-32-555`) | Grupo de Active Directory que concede RDP; admite un SID, nombre o DN. Se puede indicar un grupo personalizado. |
 | `PasswordSalt`, `PasswordHash`, `PasswordIterations` | Se generan al instalar | Contraseña derivada con PBKDF2-SHA256; por defecto 100000 iteraciones. |
 | `DataDirectory` | `./data` | Ruta absoluta o relativa a `web-panel/`; guarda baneos, auditoría e historial. |
 
-El instalador usa `-ListenAddress`, `-Port`, `-SessionTimeoutSeconds` y `-OperatorUser` al crear una configuración nueva. Si ya existe, conserva esos valores; modifica el JSON directamente si necesitas cambiar IP, puerto, timeout o directorio de datos y reinicia el panel. `-OperatorUser` también puede cambiar el usuario existente junto con `-ResetOperatorPassword`. `-LicenseSeatLimit` actualiza una instalación existente si se indica explícitamente.
+El instalador usa `-ListenAddress`, `-Port`, `-SessionTimeoutSeconds` y `-OperatorUser` al crear una configuración nueva. Si ya existe, conserva esos valores; modifica el JSON directamente si necesitas cambiar IP, puerto, timeout o directorio de datos y reinicia el panel. `-OperatorUser` también puede cambiar el usuario existente junto con `-ResetOperatorPassword`. `-LicenseSeatLimit` y `-DirectoryRdpGroup` actualizan una instalación existente si se indican explícitamente.
 
 | Parámetro adicional del instalador | Uso |
 | --- | --- |
@@ -235,13 +236,23 @@ El instalador usa `-ListenAddress`, `-Port`, `-SessionTimeoutSeconds` y `-Operat
 | `-StartNow` | Registra la tarea y la inicia inmediatamente si no está ya en ejecución. |
 | `-NoStartup` | Deshabilita la tarea si existe y no la inicia; no se puede combinar con `-StartNow`. |
 
-Los cupos se consumen por usuarios activos con acceso RDP del grupo local; una cuenta baneada o revocada no consume cupo. Para actualizar una instalación antigua con 25 cupos y reiniciar la tarea:
+Los cupos se consumen por usuarios activos con acceso RDP; una cuenta baneada o revocada no consume cupo. Para actualizar una instalación antigua con 25 cupos y reiniciar la tarea:
 
 ```powershell
 .\web-panel\Install-Panel.ps1 -LicenseSeatLimit 50
 Stop-ScheduledTask -TaskName RDP-WebPanel
 Start-ScheduledTask -TaskName RDP-WebPanel
 ```
+
+Para usar un grupo de dominio personalizado, configúralo y reinicia el panel:
+
+```powershell
+.\web-panel\Install-Panel.ps1 -DirectoryRdpGroup "RDP-Usuarios"
+Stop-ScheduledTask -TaskName RDP-WebPanel
+Start-ScheduledTask -TaskName RDP-WebPanel
+```
+
+La pertenencia al grupo se comprueba de forma recursiva. Si el acceso viene de otro grupo anidado, el panel lo reconoce como activo; al dar de baja, no elimina el grupo anidado completo y pide que quites esa pertenencia en el grupo correspondiente. El estado **Revocado** significa que no se detectó acceso RDP mediante los grupos comprobados; no significa que la cuenta falte en Active Directory. El panel no puede descubrir permisos concedidos únicamente por otras GPO. En un servidor miembro, el panel también consulta y gestiona la pertenencia local de `Remote Desktop Users` del servidor. El módulo `ActiveDirectory` debe estar instalado y la identidad que ejecuta el panel necesita permiso de lectura y de modificación de las cuentas y grupos que gestiona; en un controlador de dominio, `SYSTEM` tiene el contexto local del servidor.
 
 ## Inicio automático y administración de la tarea
 
@@ -280,13 +291,13 @@ En PowerShell 7, si no confías en el certificado del cliente, `Invoke-WebReques
 
 ### Usuarios
 
-- **Nuevo usuario:** crea una cuenta local y añade solo el grupo RDP (`S-1-5-32-555`). Nombre de 1 a 20 caracteres (letras, números, punto, guion o guion bajo), contraseña de al menos 8 caracteres que cumpla la política de Windows y nombre completo opcional (hasta 64 caracteres). Para la descripción opcional, usa como máximo 48 caracteres para respetar el límite de `New-LocalUser`.
+- **Nuevo usuario:** en un dominio crea una cuenta de Active Directory en el contenedor `Users` y la añade al grupo RDP configurado; en un grupo de trabajo crea una cuenta local y añade solo el grupo RDP (`S-1-5-32-555`). Nombre de 1 a 20 caracteres (letras, números, punto, guion o guion bajo), contraseña de al menos 8 caracteres que cumpla la política de Windows y nombre completo opcional (hasta 64 caracteres). Para la descripción opcional, usa como máximo 48 caracteres para respetar el límite de `New-LocalUser`.
 - **Reasignar RDP:** devuelve el acceso a una cuenta revocada si hay cupo y la cuenta no está baneada.
-- **Dar de baja:** revoca el acceso RDP y cierra sus sesiones, pero conserva la cuenta local y libera su cupo; no elimina la cuenta.
+- **Dar de baja:** revoca el acceso RDP y cierra sus sesiones, pero conserva la cuenta local o de Active Directory y libera su cupo; no elimina la cuenta.
 - **Banear:** cierra sesiones y deshabilita la cuenta; permite motivo (hasta 200 caracteres) y duración opcional en minutos. Sin duración, el baneo es indefinido.
 - **Desbanear:** habilita la cuenta de nuevo. Los baneos temporales vencidos se procesan cada minuto y al consultar usuarios.
-- **Protección:** las cuentas administradoras y las integradas con RID `-500`, `-501`, `-503` y `-504` no se muestran ni pueden modificarse desde estas acciones. Las operaciones que cambian datos también comprueban un token CSRF.
-- El **último acceso de la cuenta** es el de la cuenta local, no necesariamente una conexión RDP. Para entradas y salidas RDP usa **Historial RDP**.
+- **Protección:** las cuentas administradoras, las de `AdminCount=1` en AD y las integradas con RID `-500`, `-501`, `-502` (`krbtgt`), `-503` y `-504` no se muestran ni pueden modificarse desde estas acciones. Las operaciones que cambian datos también comprueban un token CSRF.
+- El **último acceso de la cuenta** es el de la cuenta local o de Active Directory, no necesariamente una conexión RDP. En AD se consulta `LastLogonDate`, que puede no reflejar accesos recientes si no se ha replicado. Para entradas y salidas RDP usa **Historial RDP**.
 
 ### Sesiones
 
@@ -361,6 +372,7 @@ Los valores de `action` para el historial son `login`, `logout`, `disconnect` y 
 | El historial muestra un error | Comprueba que el registro operativo esté habilitado y que `SYSTEM` pueda leerlo. Consulta también el visor de eventos y vuelve a cargar la pestaña. |
 | El historial está vacío o falta una conexión | Windows solo conserva los eventos disponibles en su registro; el panel no puede recuperar eventos ya eliminados. La primera sincronización depende de esa retención y las sesiones de consola no se muestran. |
 | No se puede crear un usuario | Comprueba cupos libres y que el nombre no esté usado, sea de 1 a 20 caracteres y la contraseña cumpla la política de Windows. Para una descripción local, no superes 48 caracteres. |
+| Las cuentas de AD aparecen como revocadas | Comprueba su pertenencia al grupo `Remote Desktop Users` (`S-1-5-32-555`) o configura `-DirectoryRdpGroup` si usas otro grupo. El panel no puede inferir acceso concedido únicamente por GPO. Si el módulo AD no está disponible, instala `RSAT-AD-PowerShell`. |
 
 ## Pruebas
 

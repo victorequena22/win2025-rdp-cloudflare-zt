@@ -129,6 +129,196 @@ function Test-ValidRdpUserName {
     return ($UserName -match '^[a-zA-Z0-9._-]{1,20}$')
 }
 
+function Get-PanelDirectoryContext {
+    $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+    $enabled = $computer.PartOfDomain -or $computer.DomainRole -in @(4, 5)
+    if (-not $enabled) { return @{ Enabled = $false; IsDomainController = $false } }
+    if (-not (Get-Module -Name ActiveDirectory)) {
+        if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
+            throw "El módulo ActiveDirectory no está instalado. En Windows Server instala RSAT-AD-PowerShell (Install-WindowsFeature RSAT-AD-PowerShell)."
+        }
+        Import-Module -Name ActiveDirectory -ErrorAction Stop
+    }
+    $domain = Get-ADDomain -Current LocalComputer -ErrorAction Stop
+    return @{
+        Enabled = $true
+        IsDomainController = $computer.DomainRole -in @(4, 5)
+        DomainSid = [string]$domain.DomainSID
+        DomainName = [string]$domain.NetBIOSName
+        DnsRoot = [string]$domain.DNSRoot
+        UsersContainer = [string]$domain.UsersContainer
+    }
+}
+
+function ConvertTo-PanelAccount {
+    param([object]$Account, [bool]$Directory)
+    if ($null -eq $Account) { return $null }
+    if ($Directory) {
+        return [pscustomobject]@{
+            Name = [string]$Account.SamAccountName
+            FullName = [string]$Account.DisplayName
+            Description = [string]$Account.Description
+            Enabled = [bool]$Account.Enabled
+            SID = $Account.SID
+            LastLogon = $Account.LastLogonDate
+            Identity = [string]$Account.DistinguishedName
+            Directory = $true
+            Protected = [int]$Account.AdminCount -eq 1
+        }
+    }
+    return [pscustomobject]@{
+        Name = $Account.Name
+        FullName = $Account.FullName
+        Description = $Account.Description
+        Enabled = $Account.Enabled
+        SID = $Account.SID
+        LastLogon = $Account.LastLogon
+        Identity = $Account.Name
+        Directory = $false
+        Protected = $false
+    }
+}
+
+function Get-PanelAccount {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+    $context = Get-PanelDirectoryContext
+    if ($context.Enabled) {
+        $Name = $Name.Split("\")[-1]
+        $accounts = @(Get-ADUser -Filter { SamAccountName -eq $Name } -Properties DisplayName,Description,LastLogonDate,AdminCount -ErrorAction Stop)
+        if ($accounts.Count -gt 1) { throw "Se encontraron varias cuentas de Active Directory con el nombre '$Name'." }
+        if ($accounts.Count -eq 0) { return $null }
+        return ConvertTo-PanelAccount -Account $accounts[0] -Directory $true
+    }
+    return ConvertTo-PanelAccount -Account (Get-LocalUser -Name $Name -ErrorAction SilentlyContinue) -Directory $false
+}
+
+function Get-PanelAccounts {
+    $context = Get-PanelDirectoryContext
+    if ($context.Enabled) {
+        $accounts = @(Get-ADUser -Filter * -Properties DisplayName,Description,LastLogonDate,AdminCount -ErrorAction Stop | Sort-Object -Property SamAccountName)
+        return @($accounts | ForEach-Object { ConvertTo-PanelAccount -Account $_ -Directory $true })
+    }
+    $accounts = @(Get-LocalUser -ErrorAction Stop | Sort-Object -Property Name)
+    return @($accounts | ForEach-Object { ConvertTo-PanelAccount -Account $_ -Directory $false })
+}
+
+function Get-PanelGroupMemberSet {
+    param([string]$Identity)
+    $set = @{}
+    $members = @(Get-ADGroupMember -Identity $Identity -Recursive -ErrorAction Stop)
+    foreach ($member in $members) {
+        if ($member.SID) { $set[[string]$member.SID] = $true }
+        $name = if ($member.SamAccountName) { [string]$member.SamAccountName } else { [string]$member.Name }
+        if (-not [string]::IsNullOrWhiteSpace($name)) { $set[$name.Split("\")[-1].ToLowerInvariant()] = $true }
+    }
+    return $set
+}
+
+function Get-PanelAdminMemberSet {
+    $set = Get-AdminMemberSet
+    $context = Get-PanelDirectoryContext
+    if ($context.Enabled) {
+        $group = "$($context.DomainSid)-512"
+        foreach ($entry in (Get-PanelGroupMemberSet -Identity $group).GetEnumerator()) { $set[$entry.Key] = $true }
+    }
+    return $set
+}
+
+function Get-PanelRdpGroup {
+    param([string]$DirectoryRdpGroup)
+    if (-not [string]::IsNullOrWhiteSpace($DirectoryRdpGroup)) { return $DirectoryRdpGroup }
+    return "S-1-5-32-555"
+}
+
+function Get-PanelRdpMemberSet {
+    param([string]$DirectoryRdpGroup)
+    $set = Get-RdpMemberSet
+    $context = Get-PanelDirectoryContext
+    if ($context.Enabled) {
+        $group = Get-PanelRdpGroup -DirectoryRdpGroup $DirectoryRdpGroup
+        foreach ($entry in (Get-PanelGroupMemberSet -Identity $group).GetEnumerator()) { $set[$entry.Key] = $true }
+    }
+    return $set
+}
+
+function Test-PanelRdpMember {
+    param([object]$Account, [hashtable]$Members)
+    return $Members.ContainsKey([string]$Account.SID) -or $Members.ContainsKey($Account.Name.ToLowerInvariant())
+}
+
+function Set-PanelRdpAccess {
+    param([object]$Account, [bool]$Grant, [string]$DirectoryRdpGroup)
+    if ($Account.Directory) {
+        $group = Get-PanelRdpGroup -DirectoryRdpGroup $DirectoryRdpGroup
+        $recursive = Get-PanelGroupMemberSet -Identity $group
+        $direct = @(Get-ADGroupMember -Identity $group -ErrorAction Stop | Where-Object { [string]$_.SID -eq [string]$Account.SID })
+        if ($Grant) {
+            if (-not (Test-PanelRdpMember -Account $Account -Members $recursive)) {
+                Add-ADGroupMember -Identity $group -Members $Account.Identity -ErrorAction Stop
+            }
+        } elseif ($direct.Count -gt 0) {
+            Remove-ADGroupMember -Identity $group -Members $Account.Identity -Confirm:$false -ErrorAction Stop
+        } elseif (Test-PanelRdpMember -Account $Account -Members $recursive) {
+            throw "El usuario pertenece al grupo RDP mediante otro grupo. Revoca la pertenencia en ese grupo antes de darlo de baja."
+        }
+        $context = Get-PanelDirectoryContext
+        if ($context.IsDomainController -and $group -eq "S-1-5-32-555") { return }
+        $local = Get-RdpMemberSet
+        $name = if ($context.DomainName) { "$($context.DomainName)\$($Account.Name)" } else { $Account.Name }
+        $localGroup = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-555"
+        if ($Grant -and -not (Test-PanelRdpMember -Account $Account -Members $local)) {
+            Add-LocalGroupMember -Group $localGroup -Member $name -ErrorAction Stop
+        } elseif (-not $Grant -and (Test-PanelRdpMember -Account $Account -Members $local)) {
+            Remove-LocalGroupMember -Group $localGroup -Member $name -ErrorAction Stop
+        }
+        return
+    }
+    $group = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-555"
+    $members = Get-RdpMemberSet
+    if ($Grant -and -not (Test-PanelRdpMember -Account $Account -Members $members)) {
+        Add-LocalGroupMember -Group $group -Member $Account.Name -ErrorAction Stop
+    } elseif (-not $Grant -and (Test-PanelRdpMember -Account $Account -Members $members)) {
+        Remove-LocalGroupMember -Group $group -Member $Account.Name -ErrorAction Stop
+    }
+}
+
+function Set-PanelAccountEnabled {
+    param([object]$Account, [bool]$Enabled)
+    if ($Account.Directory) {
+        if ($Enabled) { Enable-ADAccount -Identity $Account.Identity -ErrorAction Stop }
+        else { Disable-ADAccount -Identity $Account.Identity -ErrorAction Stop }
+    } elseif ($Enabled) { Enable-LocalUser -Name $Account.Name -ErrorAction Stop }
+    else { Disable-LocalUser -Name $Account.Name -ErrorAction Stop }
+}
+
+function New-PanelAccount {
+    param([string]$Name, [string]$FullName, [string]$Description, [System.Security.SecureString]$Password)
+    $context = Get-PanelDirectoryContext
+    if ($context.Enabled) {
+        $account = New-ADUser -Name $Name -SamAccountName $Name -UserPrincipalName "$Name@$($context.DnsRoot)" `
+            -DisplayName $FullName -Description $Description -AccountPassword $Password -Enabled $true `
+            -Path $context.UsersContainer -PassThru -ErrorAction Stop
+        $resolved = Get-PanelAccount -Name $Name
+        if ($resolved) { return $resolved }
+        if ($null -eq $account -or $null -eq $account.SID) { throw "No se pudo recuperar la cuenta de Active Directory recién creada '$Name'." }
+        return ConvertTo-PanelAccount -Account ([pscustomobject]@{
+            SamAccountName = $Name; DisplayName = $FullName; Description = $Description; Enabled = $true;
+            SID = $account.SID; LastLogonDate = $null; DistinguishedName = $account.DistinguishedName; AdminCount = 0
+        }) -Directory $true
+    }
+    New-LocalUser -Name $Name -Password $Password -FullName $FullName -Description $Description -ErrorAction Stop | Out-Null
+    $account = Get-PanelAccount -Name $Name
+    if (-not $account) { throw "No se pudo recuperar la cuenta local recién creada '$Name'." }
+    return $account
+}
+
+function Remove-PanelAccount {
+    param([object]$Account)
+    if ($Account.Directory) { Remove-ADUser -Identity $Account.Identity -Confirm:$false -ErrorAction Stop }
+    else { Remove-LocalUser -Name $Account.Name -ErrorAction Stop }
+}
+
 function Get-AdminMemberSet {
     $adminGroup = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-544"
     $adminSet = @{}
@@ -159,19 +349,19 @@ function Get-RdpMemberSet {
 
 function Test-IsProtectedAccount {
     param(
-        [Microsoft.PowerShell.Commands.LocalUser]$LocalUser,
+        [object]$LocalUser,
         [hashtable]$AdminSet = $null
     )
     if ($null -eq $LocalUser) { return $true }
-    $sidStr = $LocalUser.SID.Value
+    $sidStr = [string]$LocalUser.SID
 
-    # Cuentas integradas protegidas (RID -500 Administrator, -501 Guest, -503 DefaultAccount, -504 WDAG)
-    if ($sidStr -match '-(500|501|503|504)$') {
+    # Cuentas integradas protegidas (incluye krbtgt en Active Directory).
+    if ($sidStr -match '-(500|501|502|503|504)$' -or ($LocalUser.PSObject.Properties["Protected"] -and $LocalUser.Protected)) {
         return $true
     }
 
     if ($null -eq $AdminSet) {
-        $AdminSet = Get-AdminMemberSet
+        $AdminSet = Get-PanelAdminMemberSet
     }
 
     if ($AdminSet.ContainsKey($sidStr) -or $AdminSet.ContainsKey($LocalUser.Name.ToLowerInvariant())) {
@@ -327,10 +517,11 @@ function Invoke-UserSessionLogoff {
 function Get-ManagedUsersSnapshot {
     param(
         [string]$DataDirectory,
-        [int]$LicenseSeatLimit = 50
+        [int]$LicenseSeatLimit = 50,
+        [string]$DirectoryRdpGroup
     )
-    $adminSet = Get-AdminMemberSet
-    $rdpSet = Get-RdpMemberSet
+    $adminSet = Get-PanelAdminMemberSet
+    $rdpSet = Get-PanelRdpMemberSet -DirectoryRdpGroup $DirectoryRdpGroup
     $bans = Read-BanRecords -DataDirectory $DataDirectory
     $sessions = @(Get-RdpSessionsParsed)
 
@@ -343,7 +534,7 @@ function Get-ManagedUsersSnapshot {
         $sessionByUser[$key] += $s
     }
 
-    $localUsers = @(Get-LocalUser | Sort-Object -Property Name)
+    $localUsers = @(Get-PanelAccounts)
     $users = @()
     $countActiveSeat = 0
     $countBanned = 0
@@ -355,7 +546,7 @@ function Get-ManagedUsersSnapshot {
         }
 
         $key = $lu.Name.ToLowerInvariant()
-        $hasRdp = ($rdpSet.ContainsKey($lu.SID.Value) -or $rdpSet.ContainsKey($key))
+        $hasRdp = Test-PanelRdpMember -Account $lu -Members $rdpSet
         $banInfo = if ($bans.ContainsKey($key)) { $bans[$key] } else { $null }
         $isBanned = ($null -ne $banInfo) -or (-not $lu.Enabled)
 
@@ -382,6 +573,7 @@ function Get-ManagedUsersSnapshot {
             fullName        = $lu.FullName
             description     = $lu.Description
             enabled         = $lu.Enabled
+            directory       = $lu.Directory
             hasRdpAccess    = $hasRdp
             status          = $status
             online          = $isOnline
@@ -412,7 +604,7 @@ function Invoke-ExpiredBanCleanup {
     if ($bans.Count -eq 0) { return 0 }
 
     $now = (Get-Date).ToUniversalTime()
-    $adminSet = Get-AdminMemberSet
+    $adminSet = Get-PanelAdminMemberSet
     $toRemove = @()
 
     foreach ($entry in $bans.GetEnumerator()) {
@@ -422,9 +614,9 @@ function Invoke-ExpiredBanCleanup {
         $expDate = [DateTime]::MinValue
         if ([DateTime]::TryParse($exp, [ref]$expDate)) {
             if ($expDate.ToUniversalTime() -le $now) {
-                $lu = Get-LocalUser -Name $entry.Value.userName -ErrorAction SilentlyContinue
+                $lu = Get-PanelAccount -Name $entry.Value.userName
                 if ($lu -and -not (Test-IsProtectedAccount -LocalUser $lu -AdminSet $adminSet)) {
-                    Enable-LocalUser -Name $lu.Name -ErrorAction SilentlyContinue
+                    Set-PanelAccountEnabled -Account $lu -Enabled $true
                     Write-PanelAuditLog -DataDirectory $DataDirectory -Actor "system" -Action "auto_unban" -Target $lu.Name -Detail "Baneo temporal expirado."
                 }
                 $toRemove += $entry.Key
@@ -514,7 +706,7 @@ function Get-ServerResourcesSnapshot {
     }
 
     # Sesiones RDP (solo conteo para no exponer admins)
-    $adminSet = Get-AdminMemberSet
+    $adminSet = Get-PanelAdminMemberSet
     $allSessions = @(Get-RdpSessionsParsed)
     $nonAdminActive = 0
     $nonAdminDisc = 0

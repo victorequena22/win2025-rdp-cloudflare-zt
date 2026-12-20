@@ -68,7 +68,7 @@
             <div id="users-error" class="empty error" role="alert" hidden></div>
             <div id="users-empty" class="empty" hidden>No hay usuarios que coincidan con el filtro.</div>
             <div id="users-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Usuario</th><th scope="col">Estado</th><th scope="col">Último acceso de la cuenta</th><th scope="col">Acciones</th></tr></thead><tbody id="users-table"></tbody></table></div>
-            <p class="panel-note">El último acceso corresponde a la cuenta local y no necesariamente a RDP.</p>
+            <p class="panel-note">El último acceso corresponde a la cuenta local o de Active Directory y no necesariamente a RDP.</p>
           </article>
         </section>
 
@@ -127,7 +127,7 @@
         <label for="new-username">Nombre de usuario</label><input id="new-username" name="userName" maxlength="20" pattern="[a-zA-Z0-9._\x2D]{1,20}" autocomplete="off" required>
         <label for="new-fullname">Nombre completo (opcional)</label><input id="new-fullname" name="fullName" maxlength="64" autocomplete="off">
         <label for="new-password">Contraseña</label><input id="new-password" name="password" type="password" minlength="8" autocomplete="new-password" required><small class="muted">Mínimo 8 caracteres; debe cumplir la política de Windows.</small>
-        <label for="new-description">Descripción (opcional)</label><input id="new-description" name="description" maxlength="120" autocomplete="off">
+        <label for="new-description">Descripción (opcional)</label><input id="new-description" name="description" maxlength="48" autocomplete="off">
       </div>
       <div id="ban-fields" class="stack" hidden>
         <label for="ban-reason">Motivo (opcional)</label><input id="ban-reason" name="reason" maxlength="200">

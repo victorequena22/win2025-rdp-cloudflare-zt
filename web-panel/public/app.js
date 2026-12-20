@@ -98,6 +98,7 @@ const panel = (() => {
       const row = document.createElement("tr");
       const identity = document.createElement("div");
       identity.append(text("strong", value(user.userName)), text("small", value(user.fullName, "")));
+      if (user.directory) identity.append(text("small", "Active Directory"));
       cell(row, identity);
       const status = cell(row, badge(userStatuses[user.status] || value(user.status), user.status));
       if (user.online) status.append(text("small", "En línea"));

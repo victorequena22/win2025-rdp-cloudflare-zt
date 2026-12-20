@@ -9,5 +9,6 @@
   "PasswordSalt": "REPLACE_WITH_BASE64_SALT",
   "PasswordHash": "REPLACE_WITH_PBKDF2_SHA256_BASE64_HASH",
   "PasswordIterations": 100000,
-  "DataDirectory": "./data"
+  "DataDirectory": "./data",
+  "DirectoryRdpGroup": ""
 }

@@ -13,6 +13,9 @@
       5. Monitoreo de recursos (CPU, RAM, discos, procesos, servicios y sesiones).
       6. Historial persistente de entradas y salidas RDP desde el registro de Windows.
 
+    Gestiona cuentas de Active Directory en equipos unidos al dominio y cuentas
+    locales en grupos de trabajo. DirectoryRdpGroup permite indicar otro grupo AD.
+
     Antes de ejecutar por primera vez, corre .\Install-Panel.ps1.
 
 .PARAMETER ConfigPath
@@ -68,6 +71,7 @@ $serverConfig = @{
     PasswordHash          = [string]$rawConfig.PasswordHash
     PasswordIterations    = [int]$rawConfig.PasswordIterations
     DataDirectory         = $dataDir
+    DirectoryRdpGroup     = if ($rawConfig.PSObject.Properties.Name -contains "DirectoryRdpGroup") { [string]$rawConfig.DirectoryRdpGroup } else { "" }
 }
 
 # Verificar que no haya quedado una configuración de ejemplo sin inicializar
@@ -327,11 +331,16 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         }
         $cfg = Get-PodeState -Name "Config"
         $snapshot = $null
-        Lock-PodeObject -ScriptBlock {
-            Invoke-ExpiredBanCleanup -DataDirectory $cfg.DataDirectory | Out-Null
-            $snapshot = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit
+        try {
+            Lock-PodeObject -ScriptBlock {
+                Invoke-ExpiredBanCleanup -DataDirectory $cfg.DataDirectory | Out-Null
+                $snapshot = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit -DirectoryRdpGroup $cfg.DirectoryRdpGroup
+            }
+            Write-PodeJsonResponse -Value $snapshot
+        } catch {
+            Write-Warning "No se pudieron consultar las cuentas RDP: $($_.Exception.Message)"
+            Write-PodeJsonResponse -StatusCode 503 -Value @{ error = "No se pudieron consultar las cuentas RDP: $($_.Exception.Message)" }
         }
-        Write-PodeJsonResponse -Value $snapshot
     }
 
     Add-PodeRoute -Method Post -Path "/api/users/create" -ScriptBlock {
@@ -365,44 +374,42 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
         if ([string]::IsNullOrWhiteSpace($fullName)) { $fullName = $userName }
         if ($fullName.Length -gt 64) { $fullName = $fullName.Substring(0, 64) }
         if ([string]::IsNullOrWhiteSpace($description)) { $description = "Usuario RDP gestionado vía panel" }
-        if ($description.Length -gt 120) { $description = $description.Substring(0, 120) }
+        if ($description.Length -gt 48) { $description = $description.Substring(0, 48) }
 
         $result = $null
         Lock-PodeObject -ScriptBlock {
-            $existing = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            $existing = Get-PanelAccount -Name $userName
             if ($existing) {
                 $result = @{ code = 409; payload = @{ error = "El usuario '$userName' ya existe. Si estaba revocado, usa el botón 'Reasignar RDP'." } }
                 return
             }
 
-            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit
+            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit -DirectoryRdpGroup $cfg.DirectoryRdpGroup
             if ($snap.summary.seatsUsed -ge $cfg.LicenseSeatLimit) {
                 $result = @{ code = 409; payload = @{ error = "Límite de cupos alcanzado ($($snap.summary.seatsUsed)/$($cfg.LicenseSeatLimit)). Da de baja un usuario para liberar un cupo antes de crear otro." } }
                 return
             }
 
+            $account = $null
+            $granted = $false
             try {
                 $secPwd = ConvertTo-SecureString -String $password -AsPlainText -Force
-                New-LocalUser `
-                    -Name $userName `
-                    -Password $secPwd `
-                    -FullName $fullName `
-                    -Description $description `
-                    -ErrorAction Stop | Out-Null
+                $account = New-PanelAccount -Name $userName -Password $secPwd -FullName $fullName -Description $description
 
-                # Solo se agrega al grupo Remote Desktop Users (S-1-5-32-555); NUNCA a Administradores
-                $rdpGroup = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-555"
-                Add-LocalGroupMember -Group $rdpGroup -Member $userName -ErrorAction Stop
+                # Solo se agrega al grupo RDP, nunca a Administradores.
+                Set-PanelRdpAccess -Account $account -Grant $true -DirectoryRdpGroup $cfg.DirectoryRdpGroup
+                $granted = $true
 
                 Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "create_user" -Target $userName -Detail "Alta solo RDP"
                 $result = @{ code = 201; payload = @{ ok = $true; message = "Usuario '$userName' creado con acceso RDP." } }
             } catch {
-                # Limpiar cuenta si falló al agregar al grupo
-                if ((Get-LocalUser -Name $userName -ErrorAction SilentlyContinue) -and -not (Get-RdpMemberSet).ContainsKey($userName.ToLowerInvariant())) {
-                    Remove-LocalUser -Name $userName -ErrorAction SilentlyContinue
+                $errorMessage = $_.Exception.Message
+                if ($account -and -not $granted) {
+                    try { Remove-PanelAccount -Account $account }
+                    catch { $errorMessage += " No se pudo eliminar la cuenta recién creada: $($_.Exception.Message)" }
                 }
-                Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "create_user" -Target $userName -Result "error" -Detail $_.Exception.Message
-                $result = @{ code = 400; payload = @{ error = "No se pudo crear el usuario: $($_.Exception.Message)" } }
+                Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "create_user" -Target $userName -Result "error" -Detail $errorMessage
+                $result = @{ code = 400; payload = @{ error = "No se pudo crear el usuario: $errorMessage" } }
             }
         }
         $password = $null
@@ -432,7 +439,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
         $result = $null
         Lock-PodeObject -ScriptBlock {
-            $lu = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            $lu = Get-PanelAccount -Name $userName
             if (-not $lu) {
                 $result = @{ code = 404; payload = @{ error = "Usuario no encontrado." } }
                 return
@@ -449,20 +456,18 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
                 return
             }
 
-            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit
-            $rdpSet = Get-RdpMemberSet
-            if (-not $rdpSet.ContainsKey($lu.SID.Value) -and $snap.summary.seatsUsed -ge $cfg.LicenseSeatLimit) {
+            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit -DirectoryRdpGroup $cfg.DirectoryRdpGroup
+            $rdpSet = Get-PanelRdpMemberSet -DirectoryRdpGroup $cfg.DirectoryRdpGroup
+            if (-not (Test-PanelRdpMember -Account $lu -Members $rdpSet) -and $snap.summary.seatsUsed -ge $cfg.LicenseSeatLimit) {
                 $result = @{ code = 409; payload = @{ error = "No hay cupos libres ($($snap.summary.seatsUsed)/$($cfg.LicenseSeatLimit)). Da de baja otro usuario primero." } }
                 return
             }
 
-            $rdpGroup = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-555"
             try {
-                Add-LocalGroupMember -Group $rdpGroup -Member $lu.Name -ErrorAction Stop
+                Set-PanelRdpAccess -Account $lu -Grant $true -DirectoryRdpGroup $cfg.DirectoryRdpGroup
             } catch {
-                if ($_.FullyQualifiedErrorId -notlike "*MemberExists*" -and $_.Exception.Message -notmatch "already a member|ya es miembro") {
-                    throw
-                }
+                $result = @{ code = 400; payload = @{ error = $_.Exception.Message } }
+                return
             }
 
             Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "reassign_rdp" -Target $lu.Name
@@ -494,7 +499,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
         $result = $null
         Lock-PodeObject -ScriptBlock {
-            $lu = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            $lu = Get-PanelAccount -Name $userName
             if (-not $lu) {
                 $result = @{ code = 404; payload = @{ error = "Usuario no encontrado." } }
                 return
@@ -505,15 +510,13 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
                 return
             }
 
-            $closedSessions = @(Invoke-UserSessionLogoff -UserName $lu.Name)
-            $rdpGroup = Resolve-LocalGroupNameBySid -GroupSid "S-1-5-32-555"
             try {
-                Remove-LocalGroupMember -Group $rdpGroup -Member $lu.Name -ErrorAction Stop
+                Set-PanelRdpAccess -Account $lu -Grant $false -DirectoryRdpGroup $cfg.DirectoryRdpGroup
             } catch {
-                if ($_.FullyQualifiedErrorId -notlike "*MemberNotFound*" -and $_.Exception.Message -notmatch "is not a member|no es miembro") {
-                    throw
-                }
+                $result = @{ code = 409; payload = @{ error = $_.Exception.Message } }
+                return
             }
+            $closedSessions = @(Invoke-UserSessionLogoff -UserName $lu.Name)
 
             $detail = "Revocado de RDP (cuenta conservada). Sesiones cerradas: $($closedSessions.Count)"
             Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "revoke_rdp" -Target $lu.Name -Detail $detail
@@ -552,7 +555,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
         $result = $null
         Lock-PodeObject -ScriptBlock {
-            $lu = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            $lu = Get-PanelAccount -Name $userName
             if (-not $lu) {
                 $result = @{ code = 404; payload = @{ error = "Usuario no encontrado." } }
                 return
@@ -564,7 +567,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
             }
 
             $closedSessions = @(Invoke-UserSessionLogoff -UserName $lu.Name)
-            Disable-LocalUser -Name $lu.Name -ErrorAction Stop
+            Set-PanelAccountEnabled -Account $lu -Enabled $false
 
             $nowUtc = (Get-Date).ToUniversalTime()
             $expiresAt = if ($durationMinutes -gt 0) { $nowUtc.AddMinutes($durationMinutes).ToString("o") } else { $null }
@@ -609,7 +612,7 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
 
         $result = $null
         Lock-PodeObject -ScriptBlock {
-            $lu = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            $lu = Get-PanelAccount -Name $userName
             if (-not $lu) {
                 $result = @{ code = 404; payload = @{ error = "Usuario no encontrado." } }
                 return
@@ -619,15 +622,15 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
                 return
             }
 
-            $rdpSet = Get-RdpMemberSet
-            $hasRdp = ($rdpSet.ContainsKey($lu.SID.Value) -or $rdpSet.ContainsKey($lu.Name.ToLowerInvariant()))
-            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit
+            $rdpSet = Get-PanelRdpMemberSet -DirectoryRdpGroup $cfg.DirectoryRdpGroup
+            $hasRdp = Test-PanelRdpMember -Account $lu -Members $rdpSet
+            $snap = Get-ManagedUsersSnapshot -DataDirectory $cfg.DataDirectory -LicenseSeatLimit $cfg.LicenseSeatLimit -DirectoryRdpGroup $cfg.DirectoryRdpGroup
             if ($hasRdp -and $snap.summary.seatsUsed -ge $cfg.LicenseSeatLimit) {
                 $result = @{ code = 409; payload = @{ error = "No hay cupos libres ($($snap.summary.seatsUsed)/$($cfg.LicenseSeatLimit)) para reactivar a '$($lu.Name)' con acceso RDP. Da de baja otro usuario primero." } }
                 return
             }
 
-            Enable-LocalUser -Name $lu.Name -ErrorAction Stop
+            Set-PanelAccountEnabled -Account $lu -Enabled $true
             $bans = Read-BanRecords -DataDirectory $cfg.DataDirectory
             $key = $lu.Name.ToLowerInvariant()
             if ($bans.ContainsKey($key)) {
@@ -651,11 +654,11 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
             return
         }
 
-        $adminSet = Get-AdminMemberSet
+        $adminSet = Get-PanelAdminMemberSet
         $all = @(Get-RdpSessionsParsed)
         $visible = @()
         foreach ($s in $all) {
-            $lu = Get-LocalUser -Name $s.userName -ErrorAction SilentlyContinue
+            $lu = Get-PanelAccount -Name $s.userName
             if ($adminSet.ContainsKey($s.userName.ToLowerInvariant()) -or ($lu -and (Test-IsProtectedAccount -LocalUser $lu -AdminSet $adminSet))) {
                 continue
             }
@@ -693,8 +696,8 @@ Start-PodeServer -RootPath $panelRoot -Threads 2 -ScriptBlock {
                 return
             }
 
-            $adminSet = Get-AdminMemberSet
-            $lu = Get-LocalUser -Name $target.userName -ErrorAction SilentlyContinue
+            $adminSet = Get-PanelAdminMemberSet
+            $lu = Get-PanelAccount -Name $target.userName
             if ($adminSet.ContainsKey($target.userName.ToLowerInvariant()) -or ($lu -and (Test-IsProtectedAccount -LocalUser $lu -AdminSet $adminSet))) {
                 Write-PanelAuditLog -DataDirectory $cfg.DataDirectory -Actor $actor -Action "logoff_blocked" -Target $target.userName -Result "denied" -Detail "SessionId $sessionId protegida"
                 $result = @{ code = 403; payload = @{ error = "Operación bloqueada: no se puede cerrar la sesión de un administrador." } }

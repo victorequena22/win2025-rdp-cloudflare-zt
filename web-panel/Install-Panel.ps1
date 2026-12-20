@@ -9,6 +9,8 @@
     Inicia también el panel inmediatamente después de registrar la tarea.
 .PARAMETER NoStartup
     No registra el inicio automático; si ya existe, lo deshabilita.
+.PARAMETER DirectoryRdpGroup
+    Grupo de Active Directory que concede RDP; vacío usa S-1-5-32-555.
 #>
 
 #Requires -RunAsAdministrator
@@ -20,6 +22,7 @@ param(
     [ValidateRange(1, 2147483647)][int]$LicenseSeatLimit = 50,
     [ValidateRange(60, 86400)][int]$SessionTimeoutSeconds = 1800,
     [string]$OperatorUser = "operador-panel",
+    [string]$DirectoryRdpGroup = "",
     [System.Security.SecureString]$Password,
     [switch]$ResetOperatorPassword,
     [switch]$TrustCertificate,
@@ -163,6 +166,7 @@ if ($existing) {
     $config.LicenseSeatLimit = $LicenseSeatLimit
     $config.SessionTimeoutSeconds = $SessionTimeoutSeconds
     $config.OperatorUser = $OperatorUser
+    $config.DirectoryRdpGroup = $DirectoryRdpGroup
 }
 
 if ($PSBoundParameters.ContainsKey("OperatorUser") -and $existing -and $ResetOperatorPassword) {
@@ -170,6 +174,10 @@ if ($PSBoundParameters.ContainsKey("OperatorUser") -and $existing -and $ResetOpe
 }
 if ($existing -and $PSBoundParameters.ContainsKey("LicenseSeatLimit")) {
     $config.LicenseSeatLimit = $LicenseSeatLimit
+}
+if ($existing -and $PSBoundParameters.ContainsKey("DirectoryRdpGroup")) {
+    if ($config.PSObject.Properties.Name -contains "DirectoryRdpGroup") { $config.DirectoryRdpGroup = $DirectoryRdpGroup }
+    else { $config | Add-Member -MemberType NoteProperty -Name DirectoryRdpGroup -Value $DirectoryRdpGroup }
 }
 if ([string]::IsNullOrWhiteSpace([string]$config.OperatorUser)) { throw "OperatorUser no puede estar vacío." }
 if ($config.ListenAddress -in @("0.0.0.0", "*")) { throw "El panel no puede escuchar en todas las interfaces." }

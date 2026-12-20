@@ -45,6 +45,22 @@ test("RDP history is wired to an authenticated route and scheduled sync", () => 
   assert.match(js, /params\.set\("offset", String\(state\.historyOffset\)\)/);
 });
 
+test("directory RDP group is optional and account routes use directory-aware helpers", () => {
+  const root = path.join(__dirname, "..");
+  const config = JSON.parse(fs.readFileSync(path.join(root, "config.example.json"), "utf8"));
+  const installer = fs.readFileSync(path.join(root, "Install-Panel.ps1"), "utf8");
+  const startup = fs.readFileSync(path.join(root, "Start-Panel.ps1"), "utf8");
+  const js = fs.readFileSync(path.join(publicPath, "app.js"), "utf8");
+  assert.equal(config.DirectoryRdpGroup, "");
+  assert.match(installer, /PSBoundParameters\.ContainsKey\("DirectoryRdpGroup"\)/);
+  assert.match(startup, /DirectoryRdpGroup\s*=\s*if/);
+  assert.match(startup, /Get-PanelAccount -Name \$userName/);
+  assert.match(startup, /New-PanelAccount -Name \$userName/);
+  assert.match(startup, /Set-PanelAccountEnabled -Account \$lu -Enabled \$false/);
+  assert.match(startup, /Set-PanelRdpAccess -Account \$lu -Grant \$false -DirectoryRdpGroup/);
+  assert.match(js, /if \(user\.directory\) identity\.append\(text\("small", "Active Directory"\)\)/);
+});
+
 test("startup configures Pode sessions without unsupported SameSite parameters", () => {
   const script = fs.readFileSync(path.join(__dirname, "..", "Start-Panel.ps1"), "utf8");
   assert.doesNotMatch(script, /-SameSite\s+Strict/);
